@@ -293,7 +293,7 @@ function spawnLevel() {
 }
 
 // ---------- 주인공 ----------
-// AI로 만든 3D 모델(assets/models/<고양이>.glb)이 있으면 그것을, 없으면 코드로 만든 모델을 쓴다
+// AI로 만든 3D 모델(assets/models/<고양이>.gltf.json, 텍스처까지 한 파일에 담은 glTF)이 있으면 그것을, 없으면 코드로 만든 모델을 쓴다
 const GLB = {};
 // rig: 모델을 분석해서 정한 몸 중심축, 엉덩이/팔/목 높이, 꼬리 방향
 const GLB_OPTS = {
@@ -900,7 +900,7 @@ window.__rg = {
   save,
 };
 
-await Promise.all(['kung', 'nodeok'].map((k) => loadGlbCat(`assets/models/${k}.glb`).then((g) => { GLB[k] = g; }).catch(() => {})));
+await Promise.all(['kung', 'nodeok'].map((k) => loadGlbCat(`assets/models/${k}.gltf.json`).then((g) => { GLB[k] = g; }).catch(() => {})));
 showMenu();
 // 글꼴이 늦게 오면 3D 글자를 다시 그린다
 Promise.all([document.fonts?.load('80px "Black Han Sans"'), document.fonts?.load('40px "Jua"')]).catch(() => {}).then(() => {
