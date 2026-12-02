@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>쿵덕 대행진</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&display=swap">
+<style>
+  /* Layout: one full-screen canvas, DOM overlays for HUD and menus. Single bright arcade look. */
+  :root {
+    --sky: #9ad8ff;
+    --ink: #1b2440;
+    --panel: #1d2a4a;
+    --panel-2: #2a3a63;
+    --cream: #fff6e3;
+    --muted: #b9c3dc;
+    --coral: #ff5a5f;
+    --coral-dark: #c8363c;
+    --gold: #ffd23f;
+    --good: #3b8bff;
+    --bad: #ff4d4d;
+    --display: "Jua", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+    color-scheme: light;
+  }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; overflow: hidden; background: var(--sky); }
+  body { font-family: var(--display); color: var(--cream); -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+  #app { position: fixed; inset: 0; }
+  #game { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+  .hud { position: absolute; left: 0; right: 0; top: 0; padding: calc(env(safe-area-inset-top, 0px) + 10px) max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px)); display: flex; align-items: center; gap: 10px; pointer-events: none; }
+  .chip { background: rgba(27, 36, 64, .78); border-radius: 999px; padding: 6px 12px; font-size: 16px; display: flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .progress { flex: 1; height: 12px; background: rgba(27, 36, 64, .55); border-radius: 999px; overflow: hidden; border: 2px solid rgba(255, 255, 255, .6); }
+  .progress > i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--gold), #ff9f1c); }
+  .icon-btn { pointer-events: auto; border: 0; background: rgba(27, 36, 64, .78); color: var(--cream); width: 36px; height: 36px; border-radius: 50%; font: inherit; font-size: 15px; cursor: pointer; }
+  .icon-btn:focus-visible, .btn:focus-visible, .up:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+  .fish { width: 18px; height: 12px; flex: none; }
+
+  .bossbar { position: absolute; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 56px); width: min(80vw, 360px); pointer-events: none; text-align: center; }
+  .bossbar b { font-weight: 400; font-size: 18px; text-shadow: 0 2px 0 var(--ink); }
+  .bossbar .bar { margin-top: 4px; height: 14px; background: rgba(27, 36, 64, .7); border-radius: 999px; overflow: hidden; border: 2px solid #fff; }
+  .bossbar .bar > i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #ff3b5c, #ff8a3d); transition: width .1s; }
+
+  .toast { position: absolute; left: 50%; top: 22%; width: 94vw; transform: translate(-50%, 0) scale(.6); opacity: 0; pointer-events: none; text-align: center; transition: transform .25s cubic-bezier(.2, 1.6, .4, 1), opacity .25s; }
+  .toast.show { transform: translate(-50%, 0) scale(1); opacity: 1; }
+  .toast .t1 { white-space: nowrap; font-size: clamp(22px, 7.5vw, 34px); color: var(--gold); text-shadow: 0 3px 0 var(--ink), 0 0 18px rgba(255, 210, 63, .7); }
+  .toast .t2 { font-size: 18px; text-shadow: 0 2px 0 var(--ink); }
+
+  .hint { position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 7%); text-align: center; font-size: 18px; text-shadow: 0 2px 0 var(--ink); pointer-events: none; animation: bob 1.2s ease-in-out infinite; }
+  @keyframes bob { 50% { transform: translateY(-6px); } }
+
+  .overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: calc(env(safe-area-inset-top, 0px) + 16px) max(16px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 16px) max(16px, env(safe-area-inset-left, 0px)); background: rgba(16, 22, 42, .45); overflow-y: auto; }
+  .card { width: min(100%, 380px); background: var(--panel); border-radius: 22px; padding: 20px 18px 18px; box-shadow: 0 8px 0 #10172b, 0 20px 40px rgba(0, 0, 0, .35); display: flex; flex-direction: column; gap: 14px; text-align: center; margin: auto; }
+  .logo { margin: 0; font-weight: 400; font-size: 44px; line-height: 1; color: var(--gold); text-shadow: 0 4px 0 var(--coral-dark), 0 8px 0 #10172b; letter-spacing: 1px; }
+  .logo small { display: block; font-size: 17px; color: var(--cream); text-shadow: none; margin-top: 10px; letter-spacing: 0; }
+  .heroes { display: flex; justify-content: center; align-items: flex-end; gap: 4px; height: 104px; }
+  .heroes img { height: 96px; width: auto; image-rendering: pixelated; animation: hop 0.9s ease-in-out infinite; }
+  .heroes img:nth-child(2) { animation-delay: .45s; }
+  @keyframes hop { 50% { transform: translateY(-8px); } }
+  .row { display: flex; gap: 8px; justify-content: center; align-items: center; flex-wrap: wrap; }
+  .stage { font-size: 22px; }
+  .goldline { color: var(--gold); font-size: 20px; display: flex; align-items: center; justify-content: center; gap: 6px; font-variant-numeric: tabular-nums; }
+  .btn { border: 0; border-radius: 16px; background: var(--coral); color: #fff; font: inherit; font-size: 24px; padding: 14px 18px; box-shadow: 0 6px 0 var(--coral-dark); cursor: pointer; transition: transform .08s, box-shadow .08s; }
+  .btn:active { transform: translateY(4px); box-shadow: 0 2px 0 var(--coral-dark); }
+  .btn.alt { background: var(--panel-2); box-shadow: 0 6px 0 #141d36; font-size: 18px; padding: 10px 14px; }
+  .btn:disabled { opacity: .5; }
+  .ups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .up { border: 0; border-radius: 14px; background: var(--panel-2); color: var(--cream); font: inherit; padding: 10px 4px 8px; display: flex; flex-direction: column; gap: 3px; align-items: center; cursor: pointer; box-shadow: 0 4px 0 #141d36; }
+  .up:active { transform: translateY(3px); box-shadow: 0 1px 0 #141d36; }
+  .up .n { font-size: 15px; }
+  .up .lv { font-size: 12px; color: var(--muted); }
+  .up .c { font-size: 15px; color: var(--gold); display: flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+  .up.poor .c { color: #8090b0; }
+  .tip { font-size: 14px; color: var(--muted); line-height: 1.5; margin: 0; font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+  .res-title { margin: 0; font-weight: 400; font-size: 40px; }
+  .res-title.win { color: var(--gold); text-shadow: 0 4px 0 var(--coral-dark); }
+  .res-title.lose { color: #9fb4ff; text-shadow: 0 4px 0 #10172b; }
+  .res-sub { font-size: 18px; color: var(--cream); }
+  .loading { font-size: 16px; color: var(--muted); }
+  @media (prefers-reduced-motion: reduce) { .hint, .heroes img { animation: none; } .toast { transition: opacity .2s; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="game" aria-label="쿵덕 대행진 게임 화면"></canvas>
+
+  <div class="hud" id="hud" hidden>
+    <span class="chip" id="hudStage">STAGE 1</span>
+    <div class="progress" aria-hidden="true"><i id="hudProg"></i></div>
+    <span class="chip"><svg class="fish" viewBox="0 0 18 12" aria-hidden="true"><path d="M1 6c3-5 9-6 12-2l4-3v10l-4-3c-3 4-9 3-12-2z" fill="#ffd23f"/><circle cx="5" cy="5" r="1.2" fill="#1b2440"/></svg><span id="hudGold">0</span></span>
+    <button class="icon-btn" id="muteBtn" type="button" aria-label="소리 끄기">♪</button>
+  </div>
+
+  <div class="bossbar" id="bossbar" hidden>
+    <b>청소기 대마왕</b>
+    <div class="bar"><i id="bossHp"></i></div>
+  </div>
+
+  <div class="toast" id="toast"><div class="t1" id="toast1"></div><div class="t2" id="toast2"></div></div>
+  <div class="hint" id="hint" hidden>← 좌우로 끌어서 이동 →</div>
+
+  <div class="overlay" id="menu">
+    <div class="card">
+      <h1 class="logo">쿵덕 대행진<small>쿵이랑 노덕이 군단을 불려서 청소기를 물리쳐요</small></h1>
+      <div class="heroes"><img src="assets/kung_1_L.png" alt="솜쿵몬"><img src="assets/nodeok_1_L.png" alt="콩덕몬"></div>
+      <div class="row"><span class="stage" id="menuStage">STAGE 1</span></div>
+      <div class="goldline"><svg class="fish" viewBox="0 0 18 12" aria-hidden="true"><path d="M1 6c3-5 9-6 12-2l4-3v10l-4-3c-3 4-9 3-12-2z" fill="#ffd23f"/><circle cx="5" cy="5" r="1.2" fill="#1b2440"/></svg><span id="menuGold">0</span> 츄르</div>
+      <div class="ups" id="ups"></div>
+      <button class="btn" id="startBtn" type="button" disabled>불러오는 중…</button>
+      <p class="tip">파란 게이트는 병력을 늘리고 빨간 게이트는 줄여요. 쿵덕이들은 앞으로 자동 발사! 병력이 많아지면 대장이 진화하고, 450마리를 넘으면 합체해요.</p>
+    </div>
+  </div>
+
+  <div class="overlay" id="result" hidden>
+    <div class="card">
+      <h2 class="res-title" id="resTitle">STAGE CLEAR!</h2>
+      <div class="res-sub" id="resSub"></div>
+      <div class="goldline">+<span id="resGold">0</span> 츄르</div>
+      <button class="btn" id="nextBtn" type="button">다음 스테이지</button>
+      <button class="btn alt" id="homeBtn" type="button">강화하러 가기</button>
+    </div>
+  </div>
+</div>
+
+<script src="game.js"></script>
+</body>
+</html>
