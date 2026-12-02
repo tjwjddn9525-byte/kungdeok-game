@@ -1,0 +1,26 @@
+<!DOCTYPE html><html><head><meta charset="utf-8">
+<!-- 개발용: 3D 고양이 모델의 자동 뼈대와 자세를 여러 각도로 확인하는 화면. ?zoom=1~5 로 확대, ?k=고양이 이름 -->
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","three/addons/":"./vendor/addons/"}}</script>
+<style>body{margin:0;background:#cfe9ff}</style></head><body>
+<script type="module">
+import * as THREE from 'three';
+import { loadGlbCat, buildGlbCat } from './js/glbcat.js';
+import { buildWeapon } from './js/weapons.js';
+const P=new URLSearchParams(location.search); const yaw=+(P.get('yaw')||0);
+const W=1200,H=520;
+const r=new THREE.WebGLRenderer({antialias:true}); r.setSize(W,H); r.shadowMap.enabled=true; r.outputColorSpace=THREE.SRGBColorSpace; document.body.appendChild(r.domElement);
+const sc=new THREE.Scene(); sc.background=new THREE.Color('#cfe9ff');
+sc.add(new THREE.HemisphereLight(0xffffff,0x8fae7a,1.3)); const d=new THREE.DirectionalLight(0xfff3dc,2.1); d.position.set(3,6,4); d.castShadow=true; sc.add(d);
+const g=new THREE.Mesh(new THREE.PlaneGeometry(40,40),new THREE.MeshLambertMaterial({color:'#a8d98c'})); g.rotation.x=-Math.PI/2; g.receiveShadow=true; sc.add(g);
+const gltf=await loadGlbCat('assets/models/'+(P.get('k')||'kung')+'.gltf.json');
+const raw=gltf.scene.clone(); 
+const cats=[];
+const views=[['raw',0],['front',0],['side',-Math.PI/2],['back',Math.PI],['back2',Math.PI*0.75]];
+views.forEach(([v,ry],i)=>{ let o;
+  if(v==='raw'){ const b=new THREE.Box3().setFromObject(raw); const s=1.85/(b.max.y-b.min.y); raw.scale.setScalar(s); raw.position.set(-4.8,-b.min.y*s,0); sc.add(raw); return; }
+  const c=buildGlbCat(gltf,'kung',{height:1.85,yaw,rig:{cx:-0.12,cz:0.27,hipY:0.38,armY:0.95,armHalf:0.4,neckY:1.08,tailDir:[0.72,-0.70],tailT:0.55,legX:0.17}}); c.root.position.x=-2.4+(i-1)*2.4; c.root.rotation.y=ry; c.mode=v==='run'||v==='back'?'run':'menu'; if(v==='side'||v==='back2')c.mode='idle'; if(v==='run'||v==='back')c.setWeapon(buildWeapon(2)); sc.add(c.root); cats.push(c);});
+for(let i=0;i<25;i++)cats.forEach((c,j)=>c.update(1/60));
+const cam=new THREE.PerspectiveCamera(22,W/H,0.1,100); const Z=+(P.get('zoom')||0); if(Z){cam.position.set(-2.4+(Z-1)*2.4,1.3,4.2); cam.lookAt(-2.4+(Z-1)*2.4,1.0,0);} else {cam.position.set(0,2.2,12); cam.lookAt(0,0.9,0);}
+const AZ=+(P.get('armz')||0), AY=+(P.get('army')||0); if(AZ||AY){ const bb=cats[0].debug.bones; bb[4].quaternion.setFromEuler(new THREE.Euler(0,-AY,AZ)); bb[5].quaternion.setFromEuler(new THREE.Euler(0,AY,-AZ)); }
+r.render(sc,cam); window.cats=cats; window.info=cats[0].info; window.done=true;
+</script></body></html>
