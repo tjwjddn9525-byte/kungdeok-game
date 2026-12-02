@@ -20,8 +20,54 @@ function skinnedOutline(thickness) {
 }
 
 const cache = {};
+// 모델 파일(텍스처까지 담은 glTF JSON)을 직접 풀어서 읽는다.
+// 공유 링크 화면은 data:/blob: 주소를 fetch 하는 걸 막을 수 있어서,
+// 버퍼는 직접 디코딩하고 텍스처는 <img>로 따로 불러 붙인다.
+async function loadEmbedded(url) {
+  const j = await (await fetch(url)).json();
+  const uri = j.buffers[0].uri || '';
+  const raw = atob(uri.slice(uri.indexOf(',') + 1));
+  const bin = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bin[i] = raw.charCodeAt(i);
+  const view = (bv) => bin.subarray(bv.byteOffset || 0, (bv.byteOffset || 0) + bv.byteLength);
+  const images = (j.images || []).map((im) => new Blob([view(j.bufferViews[im.bufferView])], { type: im.mimeType || 'image/jpeg' }));
+  const matTex = (j.materials || []).map((m) => {
+    const t = m.pbrMetallicRoughness && m.pbrMetallicRoughness.baseColorTexture;
+    if (!t) return -1;
+    delete m.pbrMetallicRoughness.baseColorTexture;
+    return j.textures[t.index].source;
+  });
+  delete j.textures; delete j.images; delete j.samplers;
+  delete j.buffers[0].uri; j.buffers[0].byteLength = bin.byteLength;
+  // 메모리 안에서 GLB로 다시 묶어 로더에 넘긴다
+  let js = new TextEncoder().encode(JSON.stringify(j));
+  const jsLen = Math.ceil(js.length / 4) * 4, binLen = Math.ceil(bin.length / 4) * 4;
+  const glb = new Uint8Array(28 + jsLen + binLen);
+  const dv = new DataView(glb.buffer);
+  dv.setUint32(0, 0x46546C67, true); dv.setUint32(4, 2, true); dv.setUint32(8, glb.length, true);
+  dv.setUint32(12, jsLen, true); dv.setUint32(16, 0x4E4F534A, true);
+  glb.fill(0x20, 20, 20 + jsLen); glb.set(js, 20);
+  dv.setUint32(20 + jsLen, binLen, true); dv.setUint32(24 + jsLen, 0x004E4942, true);
+  glb.set(bin, 28 + jsLen);
+  const gltf = await new GLTFLoader().parseAsync(glb.buffer, '');
+  const textures = await Promise.all(images.map((blob) => new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => { const t = new THREE.Texture(img); t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; t.needsUpdate = true; resolve(t); };
+    img.onerror = reject;
+    img.src = URL.createObjectURL(blob);
+  })));
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const a = gltf.parser.associations.get(o.material);
+    const mi = a && a.materials !== undefined ? a.materials : 0;
+    const ti = matTex[mi] !== undefined ? matTex[mi] : 0;
+    if (ti >= 0 && textures[ti]) { o.material.map = textures[ti]; o.material.needsUpdate = true; }
+  });
+  return gltf;
+}
+
 export function loadGlbCat(url) {
-  if (!cache[url]) cache[url] = new GLTFLoader().loadAsync(url);
+  if (!cache[url]) cache[url] = loadEmbedded(url);
   return cache[url];
 }
 
