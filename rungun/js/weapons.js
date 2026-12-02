@@ -1,0 +1,88 @@
+// 무기 5단계: 모델과 성능
+import * as THREE from 'three';
+import { toon, part, G } from './toon.js';
+
+export const WEAPONS = [
+  { name: '물총', dmg: 6, rate: 4.2, speed: 28, pellets: 1, spread: 0, jitter: 0.02, splash: 0, shot: 'water' },
+  { name: '레이저 포인터', dmg: 7, rate: 7.5, speed: 48, pellets: 1, spread: 0, jitter: 0, splash: 0, shot: 'laser' },
+  { name: '털뭉치 개틀링', dmg: 6, rate: 14, speed: 34, pellets: 1, spread: 0, jitter: 0.09, splash: 0, shot: 'yarn' },
+  { name: '캣닢 샷건', dmg: 7, rate: 3.4, speed: 32, pellets: 6, spread: 0.34, jitter: 0.03, splash: 0, shot: 'leaf' },
+  { name: '츄르 바주카', dmg: 70, rate: 1.7, speed: 22, pellets: 1, spread: 0, jitter: 0, splash: 2.4, shot: 'rocket' },
+];
+
+const C = {
+  ink: '#2b1d1a',
+};
+
+function grip(g, color) {
+  const h = part(G.box(0.08, 0.16, 0.09), toon(color), { thick: 0.012 });
+  h.position.set(0, -0.1, -0.04); h.rotation.x = 0.25; g.add(h);
+}
+
+export function buildWeapon(tier) {
+  const group = new THREE.Group();
+  const muzzle = new THREE.Object3D();
+  let spin = null;
+  const o = { thick: 0.014 };
+  if (tier === 0) {
+    // 물총: 파란 몸통 + 주황 물탱크
+    const body = part(G.box(0.14, 0.15, 0.36), toon('#3aa0ff'), o); body.position.z = 0.06; group.add(body);
+    const tank = part(G.sphere(0.1), toon('#ffb13b', { transparent: true, opacity: 0.85 }), o); tank.position.set(0, 0.14, 0.02); group.add(tank);
+    const nozzle = part(G.cyl(0.035, 0.045, 0.16), toon('#ff7b2e'), o); nozzle.rotation.x = Math.PI / 2; nozzle.position.z = 0.31; group.add(nozzle);
+    grip(group, '#2a7fe0');
+    muzzle.position.z = 0.4;
+  } else if (tier === 1) {
+    // 레이저 포인터: 은색 막대 + 빨간 발광 끝
+    const body = part(G.cyl(0.05, 0.055, 0.5), toon('#cfd6e6'), o); body.rotation.x = Math.PI / 2; body.position.z = 0.12; group.add(body);
+    for (let i = 0; i < 3; i++) { const r = new THREE.Mesh(G.cyl(0.058, 0.058, 0.025), toon('#7b8399')); r.rotation.x = Math.PI / 2; r.position.z = -0.05 + i * 0.07; group.add(r); }
+    const tip = new THREE.Mesh(G.sphere(0.045), new THREE.MeshBasicMaterial({ color: '#ff2d55' })); tip.position.z = 0.38; group.add(tip);
+    const btn = part(G.box(0.04, 0.03, 0.06), toon('#ff2d55'), o); btn.position.set(0, 0.055, 0.05); group.add(btn);
+    grip(group, '#7b8399');
+    muzzle.position.z = 0.42;
+  } else if (tier === 2) {
+    // 털뭉치 개틀링: 돌아가는 6연발 총열 + 털실 드럼
+    const body = part(G.box(0.2, 0.18, 0.3), toon('#ff6fae'), o); body.position.z = -0.02; group.add(body);
+    spin = new THREE.Group(); spin.position.z = 0.26; group.add(spin);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const b = part(G.cyl(0.03, 0.03, 0.4, 10), toon('#5c5f73'), { thick: 0.01 });
+      b.rotation.x = Math.PI / 2; b.position.set(Math.cos(a) * 0.065, Math.sin(a) * 0.065, 0); spin.add(b);
+    }
+    const cap = part(G.cyl(0.1, 0.1, 0.05), toon('#3a3c4c'), o); cap.rotation.x = Math.PI / 2; cap.position.z = 0.18; spin.add(cap);
+    const drum = part(G.sphere(0.13), toon('#e8508a'), o); drum.position.set(-0.17, 0.02, -0.04); group.add(drum);
+    for (let i = 0; i < 3; i++) { const r = new THREE.Mesh(G.torus(0.13, 0.012, 4, 20), toon('#ffb0d0')); r.position.copy(drum.position); r.rotation.set(i * 0.9, i * 0.6, 0); group.add(r); }
+    grip(group, '#c94f8a');
+    muzzle.position.z = 0.48;
+  } else if (tier === 3) {
+    // 캣닢 샷건: 쌍열 초록 총열 + 나무 개머리
+    const stock = part(G.box(0.12, 0.13, 0.3), toon('#9a5b2e'), o); stock.position.z = -0.12; group.add(stock);
+    const recv = part(G.box(0.17, 0.15, 0.16), toon('#4c5a3c'), o); recv.position.z = 0.08; group.add(recv);
+    for (const s of [-1, 1]) {
+      const b = part(G.cyl(0.045, 0.045, 0.5, 14), toon('#3fbf62'), o); b.rotation.x = Math.PI / 2; b.position.set(s * 0.048, 0.02, 0.36); group.add(b);
+    }
+    const leaf = new THREE.Mesh(G.sphere(0.05, 8, 6), toon('#9cf06a')); leaf.scale.set(1.6, 0.3, 0.8); leaf.position.set(0, 0.09, 0.1); group.add(leaf);
+    grip(group, '#7a4522');
+    muzzle.position.z = 0.62;
+  } else {
+    // 츄르 바주카: 큰 통 + 츄르 포장 줄무늬
+    const tube = part(G.cyl(0.13, 0.13, 0.85, 20), toon('#ff8a3d'), o); tube.rotation.x = Math.PI / 2; tube.position.set(0.0, 0.1, 0.1); group.add(tube);
+    for (let i = 0; i < 3; i++) { const r = new THREE.Mesh(G.cyl(0.134, 0.134, 0.06, 20), toon(i === 1 ? '#7b3fd1' : '#fff1d6')); r.rotation.x = Math.PI / 2; r.position.set(0, 0.1, -0.12 + i * 0.16); group.add(r); }
+    const mouth = part(G.cyl(0.16, 0.13, 0.1, 20), toon('#ffd23f'), o); mouth.rotation.x = Math.PI / 2; mouth.position.set(0, 0.1, 0.55); group.add(mouth);
+    const back = part(G.cone(0.15, 0.16, 20), toon('#3a3c4c'), o); back.rotation.x = -Math.PI / 2; back.position.set(0, 0.1, -0.38); group.add(back);
+    const scope = part(G.cyl(0.035, 0.035, 0.2, 10), toon('#3a3c4c'), o); scope.rotation.x = Math.PI / 2; scope.position.set(0.11, 0.25, 0.12); group.add(scope);
+    grip(group, '#3a3c4c');
+    muzzle.position.set(0, 0.1, 0.62);
+  }
+  group.add(muzzle);
+  return { group, muzzle, spin, tier };
+}
+
+// 발사체 모양 (InstancedMesh로 그린다)
+export function shotGeometry(kind) {
+  if (kind === 'water') { const g = new THREE.SphereGeometry(0.14, 10, 8); g.scale(1, 1, 1.8); return g; }
+  if (kind === 'laser') { return new THREE.BoxGeometry(0.09, 0.09, 1.2); }
+  if (kind === 'yarn') return new THREE.IcosahedronGeometry(0.15, 1);
+  if (kind === 'leaf') { const g = new THREE.SphereGeometry(0.11, 8, 6); g.scale(1, 0.55, 1.5); return g; }
+  const g = new THREE.CylinderGeometry(0.11, 0.11, 0.5, 10); g.rotateX(Math.PI / 2); return g;
+}
+export const SHOT_COLOR = { water: '#7fd3ff', laser: '#ff3b5f', yarn: '#ff7fbf', leaf: '#8df05e', rocket: '#ffb03a' };

@@ -1,0 +1,903 @@
+// 쿵덕 런앤건: 고양이 한 마리를 골라 달리며 무기를 키우고 청소기 대마왕을 물리친다
+import * as THREE from 'three';
+import { FOG } from './toon.js';
+import { createCat, CATS } from './cat.js';
+import { WEAPONS, buildWeapon, shotGeometry, SHOT_COLOR } from './weapons.js';
+import { createMouse, createRobot, createBoss, createGateHalf, createCrate, createWall, createBarrel, createFish, createCoin, buildWorld, createCloud } from './models.js';
+import { InstPool, Particles, createMuzzleFlash, Rings } from './fx.js';
+import { initAudio, sfx, audio } from './audio.js';
+
+const RW = 4;           // 도로 반폭
+const MOVE_W = 3.4;     // 주인공이 움직일 수 있는 폭
+const RUN_SPEED = 8;
+const HERO_SCALE = 1.4;
+const $ = (id) => document.getElementById(id);
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const clamp = THREE.MathUtils.clamp, lerp = THREE.MathUtils.lerp;
+
+// ---------- 렌더러 ----------
+const canvas = $('game');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+} catch (e) {
+  $('nogl').hidden = false; $('menu').hidden = true;
+  throw e;
+}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(FOG.color, FOG.near, FOG.far);
+
+// 하늘 돔
+const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: { top: { value: new THREE.Color('#5fb4ff') }, bottom: { value: FOG.color } },
+  vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+  fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying vec3 vP; void main(){ float h = clamp(normalize(vP).y * 2.2, 0.0, 1.0); gl_FragColor = vec4(mix(bottom, top, pow(h, 0.8)), 1.0); }',
+}));
+scene.add(sky);
+
+const hemi = new THREE.HemisphereLight('#ffffff', '#8bb57c', 1.3);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight('#fff3dc', 2.1);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 24, bottom: -8, near: 1, far: 70 });
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
+scene.add(sun, sun.target);
+
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 600);
+let camDist = 1;
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  const asp = w / h;
+  const want = Math.tan(THREE.MathUtils.degToRad(30)) / asp; // 가로로 보여야 할 폭
+  const vfov = clamp(THREE.MathUtils.radToDeg(2 * Math.atan(want)), 50, 76);
+  camera.fov = vfov; camera.aspect = asp;
+  camDist = clamp(want / Math.tan(THREE.MathUtils.degToRad(vfov / 2)), 1, 1.25);
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------- 저장 ----------
+const SAVE_KEY = 'kungdeok_rungun_v1';
+const save = { level: 1, coins: 0, cat: 'kung', up: { dmg: 0, rate: 0, hp: 0 }, best: 0 };
+try {
+  const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+  if (s && s.up) Object.assign(save, s, { up: Object.assign(save.up, s.up) });
+} catch (e) { /* 저장소 없음 */ }
+const persist = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* 무시 */ } };
+const UPS = [
+  { key: 'dmg', name: '공격력', desc: (l) => `+${l * 15}%` },
+  { key: 'rate', name: '연사', desc: (l) => `+${l * 12}%` },
+  { key: 'hp', name: '체력', desc: (l) => `+${l * 15}%` },
+];
+const upCost = (l) => Math.round(60 * Math.pow(1.6, l));
+
+// ---------- 공용 효과 ----------
+const particles = new Particles(scene);
+const rings = new Rings(scene);
+const shotPools = {};
+for (const k of ['water', 'laser', 'yarn', 'leaf', 'rocket']) {
+  shotPools[k] = new InstPool(scene, shotGeometry(k), new THREE.MeshBasicMaterial({ color: SHOT_COLOR[k] }), 160);
+}
+const muzzle = createMuzzleFlash();
+scene.add(muzzle);
+const dustGeo = new THREE.IcosahedronGeometry(0.55, 1);
+const dustMat = new THREE.MeshToonMaterial({ color: '#8d827a' });
+const markGeo = new THREE.RingGeometry(0.8, 1.05, 32).rotateX(-Math.PI / 2);
+
+// 구름
+const rndC = mulberry(7);
+const clouds = [];
+for (let i = 0; i < 14; i++) {
+  const c = createCloud(rndC);
+  c.position.set((rndC() - 0.5) * 120, 20 + rndC() * 14, rndC() * 500 - 40);
+  c.scale.setScalar(1.5 + rndC() * 1.5);
+  scene.add(c); clouds.push(c);
+}
+
+function mulberry(a) {
+  return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+// ---------- 상태 ----------
+let state = 'menu';      // menu | intro | play | boss | win | dead | result
+let menuCats = {}, hero = null, world = null, boss = null;
+let ents = [], dusts = [], coins = [];
+let heroX = 0, targetX = 0, heroZ = 0, speed = 0, len = 300;
+let hp = 100, hpMax = 100, invuln = 0, shake = 0, fireT = 0, muzzleT = 0;
+let runCoins = 0, stateT = 0, introT = 0, time = 0, bossAtk = 2;
+const stats = { tier: 0, dmg: 1, rate: 1, range: 16 };
+const camPos = V(0, 2, 5), camLook = V(0, 0.8, 0);
+
+function catDmgMul() { return (1 + 0.15 * save.up.dmg) * (hero && hero.kind === 'nodeok' ? 1.3 : 1); }
+function catRateMul() { return (1 + 0.12 * save.up.rate) * (hero && hero.kind === 'kung' ? 1.35 : 1); }
+function weaponDps(tier, dmg, rate) {
+  const w = WEAPONS[tier];
+  return w.dmg * w.pellets * (w.pellets > 1 ? 0.7 : 1) * w.rate * dmg * rate * (w.splash ? 1.5 : 1);
+}
+
+// ---------- 레벨 만들기 ----------
+const STAT_NAME = { dmg: '공격', rate: '연사', range: '사거리' };
+const STAT_LONG = { dmg: '공격력', rate: '연사 속도', range: '사거리' };
+function valText(g) { const v = Math.round(g.v); return `${v >= 0 ? '+' : ''}${v}${g.stat === 'range' ? '' : '%'}`; }
+function gateText(g) {
+  const v = Math.round(g.v);
+  const sign = v >= 0 ? '+' : '';
+  return g.stat === 'range' ? `${STAT_NAME.range} ${sign}${v}` : `${STAT_NAME[g.stat]} ${sign}${v}%`;
+}
+
+function genLevel(lv) {
+  const rnd = mulberry(lv * 7919 + 3);
+  const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+  const diff = 0.7 + lv * 0.08;
+  const L = Math.min(420, 240 + lv * 14);
+  const exp = { tier: 0, dmg: 1, rate: 1 };
+  const dps = () => weaponDps(exp.tier, exp.dmg, exp.rate);
+  const specs = [];
+  const crateAt = [0.14, 0.38, 0.6, 0.8].map((f) => f * L);
+  let ci = 0, z = 22, last = '';
+  const goodStat = () => {
+    const stat = ['dmg', 'rate', 'range'][ri(0, 2)];
+    return { stat, v: stat === 'range' ? ri(2, 4) : ri(2, 6) * 5 };
+  };
+  const badStat = () => { const stat = rnd() < 0.5 ? 'dmg' : 'rate'; return { stat, v: -ri(2, 4) * 5 }; };
+  const applyExp = (g) => { if (g.stat === 'dmg') exp.dmg *= 1 + g.v / 100; else if (g.stat === 'rate') exp.rate *= 1 + g.v / 100; };
+  while (z < L - 16) {
+    if (ci < crateAt.length && z >= crateAt[ci]) {
+      ci++;
+      const x = rnd() < 0.5 ? -2 : 2;
+      specs.push({ type: 'crate', z, x, hp: Math.round(dps() * 1.5 * diff + 10), tier: exp.tier + 1 });
+      // 상자 반대편엔 쥐 몇 마리
+      specs.push({ type: 'wave', z: z + 4, x: -x, n: ri(2, 3), kind: 'mouse', hp: Math.max(5, Math.round(dps() * 0.16 * diff)) });
+      exp.tier = Math.min(4, exp.tier + 1);
+      z += 24; last = 'crate';
+      continue;
+    }
+    let r = rnd();
+    let type = r < 0.32 ? 'gates' : r < 0.46 ? 'shoot' : r < 0.74 ? 'wave' : r < 0.88 ? 'wall' : 'barrels';
+    if (type === last && type !== 'gates') type = 'gates';
+    last = type;
+    const d = dps();
+    if (type === 'gates') {
+      let a = goodStat(), b = rnd() < 0.55 ? badStat() : goodStat();
+      if (b.stat === a.stat && b.v > 0) b.v = Math.max(5, Math.round(a.v / 2 / 5) * 5);
+      const pair = rnd() < 0.5 ? [a, b] : [b, a];
+      specs.push({ type: 'gates', z, sides: pair });
+      applyExp(a.v >= b.v || b.stat === 'range' ? a : b);
+    } else if (type === 'shoot') {
+      const stat = rnd() < 0.5 ? 'dmg' : 'rate';
+      const s = { stat, v: -ri(4, 8) * 5, shoot: true, step: Math.max(1, d * 0.05), prog: 0 };
+      const o = rnd() < 0.6 ? badStat() : { stat: 'range', v: 1 };
+      specs.push({ type: 'gates', z, sides: rnd() < 0.5 ? [s, o] : [o, s] });
+      applyExp({ stat, v: 15 });
+    } else if (type === 'wave') {
+      const n = Math.min(14, 3 + Math.floor(lv * 0.7) + ri(0, 3));
+      specs.push({ type: 'wave', z: z + 6, x: (rnd() - 0.5) * 2, n, kind: 'mouse', hp: Math.max(5, Math.round(d * 0.16 * diff)) });
+      if (lv >= 2 && rnd() < 0.45) specs.push({ type: 'wave', z: z + 12, x: (rnd() - 0.5) * 3, n: 1, kind: 'brute', hp: Math.round(d * 0.85 * diff) });
+      if (lv >= 3 && rnd() < 0.4) specs.push({ type: 'wave', z: z + 16, x: 0, n: ri(2, 3), kind: 'robot', hp: Math.round(d * 0.3 * diff) });
+    } else if (type === 'wall') {
+      if (rnd() < 0.65) {
+        const left = rnd() < 0.5;
+        specs.push({ type: 'wall', z, x0: left ? -RW : 0, x1: left ? 0 : RW, hp: Math.round(d * (1.2 + rnd() * 1.2) * diff + 10) });
+        specs.push({ type: 'wave', z: z + 5, x: left ? 2 : -2, n: ri(2, 4), kind: 'mouse', hp: Math.max(5, Math.round(d * 0.16 * diff)) });
+      } else {
+        specs.push({ type: 'wall', z, x0: -RW, x1: RW, hp: Math.round(d * 1.3 * diff + 10) });
+      }
+    } else {
+      const n = ri(2, 4);
+      for (let i = 0; i < n; i++) specs.push({ type: 'barrel', z: z + rnd() * 3, x: (rnd() - 0.5) * 6.4, hp: Math.max(4, Math.round(d * 0.25)) });
+      specs.push({ type: 'wave', z: z + 5, x: 0, n: ri(4, 7), kind: 'mouse', hp: Math.max(5, Math.round(d * 0.16 * diff)) });
+    }
+    if (rnd() < 0.18) specs.push({ type: 'fish', z: z + 11, x: rnd() < 0.5 ? -2.3 : 2.3 });
+    z += 20 + rnd() * 7;
+  }
+  // 보스 체력은 게이트 운에 덜 흔들리게 배율 상한을 둔다
+  const mult = Math.min(exp.dmg * exp.rate, 1.3 + lv * 0.06);
+  const bossHp = Math.round(weaponDps(exp.tier, 1, 1) * mult * (10 + lv * 0.8) * diff);
+  return { L, specs, bossHp, diff, rnd };
+}
+
+// ---------- 생성 / 정리 ----------
+function disposeTree(o) {
+  o.traverse((n) => {
+    if (n.geometry && n.geometry !== dustGeo && n.geometry !== markGeo) n.geometry.dispose();
+  });
+}
+function clearLevel() {
+  for (const e of ents) { scene.remove(e.obj); disposeTree(e.obj); }
+  ents = [];
+  for (const d of dusts) { scene.remove(d.mesh, d.mark); }
+  dusts = [];
+  for (const c of coins) scene.remove(c.mesh);
+  coins = [];
+  if (world) { scene.remove(world); disposeTree(world); world = null; }
+  if (boss) { scene.remove(boss.model.root); disposeTree(boss.model.root); boss = null; }
+  for (const k in shotPools) shotPools[k].clear();
+  particles.pool.clear(); rings.clear();
+}
+
+function spawnLevel() {
+  clearLevel();
+  const lv = genLevel(save.level);
+  len = lv.L;
+  world = buildWorld(len, lv.rnd);
+  scene.add(world);
+  for (const s of lv.specs) {
+    if (s.type === 'gates') {
+      const obj = new THREE.Group(); obj.position.z = s.z;
+      const halves = s.sides.map((side, i) => {
+        if (!side) return null;
+        const h = createGateHalf(RW);
+        h.group.position.x = i === 0 ? -RW / 2 : RW / 2;
+        h.setStyle(side.v >= 0, !!side.shoot);
+        h.label.lines(STAT_LONG[side.stat], valText(side));
+        obj.add(h.group);
+        return h;
+      });
+      ents.push({ type: 'gates', z: s.z, sides: s.sides, halves, obj, done: false, fade: 1 });
+      scene.add(obj);
+    } else if (s.type === 'crate') {
+      const m = createCrate();
+      m.group.position.set(s.x, 0, s.z);
+      m.label.set(s.hp);
+      const icon = buildWeapon(Math.min(4, s.tier));
+      icon.group.scale.setScalar(1.7); icon.group.rotation.y = Math.PI / 2;
+      m.icon.add(icon.group);
+      ents.push({ type: 'crate', x: s.x, z: s.z, hp: s.hp, max: s.hp, m, obj: m.group, hw: 0.85, hd: 0.85 });
+      scene.add(m.group);
+    } else if (s.type === 'wall') {
+      const w = s.x1 - s.x0;
+      const m = createWall(w - 0.1);
+      m.group.position.set((s.x0 + s.x1) / 2, 0, s.z);
+      m.label.set(s.hp);
+      ents.push({ type: 'wall', x: (s.x0 + s.x1) / 2, z: s.z, x0: s.x0, x1: s.x1, hp: s.hp, max: s.hp, m, obj: m.group, hw: w / 2, hd: 0.45 });
+      scene.add(m.group);
+    } else if (s.type === 'barrel') {
+      const m = createBarrel();
+      m.group.position.set(s.x, 0, s.z); m.label.set(s.hp);
+      ents.push({ type: 'barrel', x: s.x, z: s.z, hp: s.hp, max: s.hp, m, obj: m.group, hw: 0.5, hd: 0.5 });
+      scene.add(m.group);
+    } else if (s.type === 'fish') {
+      const g = createFish(); g.position.set(s.x, 1, s.z);
+      ents.push({ type: 'fish', x: s.x, z: s.z, obj: g });
+      scene.add(g);
+    } else if (s.type === 'wave') {
+      const cols = Math.ceil(Math.sqrt(s.n * 1.6));
+      for (let i = 0; i < s.n; i++) {
+        const m = s.kind === 'robot' ? createRobot() : createMouse(s.kind);
+        const cx = clamp(s.x + ((i % cols) - (cols - 1) / 2) * (s.kind === 'brute' ? 1.6 : 0.95), -MOVE_W, MOVE_W);
+        const cz = s.z + Math.floor(i / cols) * 1.1 + (Math.random() - 0.5) * 0.3;
+        m.root.position.set(cx, 0, cz);
+        ents.push({
+          type: 'enemy', kind: s.kind, x: cx, z: cz, hp: s.hp, max: s.hp, m, obj: m.root, r: m.radius, active: false,
+          spd: s.kind === 'robot' ? 6.5 : s.kind === 'brute' ? 2.6 : 3.3, dmg: s.kind === 'brute' ? 26 : s.kind === 'robot' ? 14 : 10,
+        });
+        scene.add(m.root);
+      }
+    }
+  }
+  const bm = createBoss();
+  bm.root.scale.setScalar(1.25);
+  boss = { model: bm, x: 0, z: len + 20, hp: lv.bossHp, max: lv.bossHp, dmg: 16 + save.level * 2 };
+  bm.root.position.set(0, 0, boss.z);
+  scene.add(bm.root);
+}
+
+// ---------- 주인공 ----------
+function setHero(kind) {
+  if (hero && hero !== menuCats[kind]) scene.remove(hero.root);
+  hero = menuCats[kind] || createCat(kind);
+}
+function resetRun() {
+  stats.tier = 0; stats.dmg = 1; stats.rate = 1; stats.range = 16;
+  hpMax = Math.round(100 * (1 + 0.15 * save.up.hp) * (hero.kind === 'nodeok' ? 1.2 : 1));
+  hp = hpMax; invuln = 0; runCoins = 0; heroZ = 0; heroX = 0; targetX = 0; speed = 0; fireT = 0; bossAtk = 2.5;
+  hero.setWeapon(buildWeapon(0));
+  hero.root.position.set(0, 0, 0); hero.root.rotation.set(0, 0, 0);
+}
+
+// ---------- 메뉴 장면 ----------
+function setupMenuScene() {
+  clearLevel();
+  spawnLevel();
+  for (const k of ['kung', 'nodeok']) {
+    if (!menuCats[k]) menuCats[k] = createCat(k);
+    const c = menuCats[k];
+    c.setWeapon(buildWeapon(0));
+    c.root.position.set(k === 'kung' ? -1.05 : 1.05, 0, 0);
+    c.root.rotation.set(0, k === 'kung' ? 0.25 : -0.25, 0);
+    c.mode = 'menu';
+    scene.add(c.root);
+  }
+  hero = menuCats[save.cat];
+  heroZ = 0; heroX = 0;
+  selectRing.visible = true;
+  for (const k in menuCats) menuCats[k].root.scale.setScalar(HERO_SCALE);
+}
+const selectRing = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.62, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffd23f', transparent: true, opacity: 0.9 }));
+selectRing.position.y = 0.02; selectRing.scale.setScalar(1.4); scene.add(selectRing);
+
+// ---------- 입력 ----------
+let drag = null;
+const keys = { l: false, r: false };
+canvas.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, tx: targetX }; canvas.setPointerCapture?.(e.pointerId); });
+canvas.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const w = Math.min(window.innerWidth, window.innerHeight * 0.7);
+  targetX = clamp(drag.tx + (e.clientX - drag.x) / w * MOVE_W * 2.6, -MOVE_W, MOVE_W);
+});
+const endDrag = () => { drag = null; };
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.l = true;
+  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.r = true;
+});
+window.addEventListener('keyup', (e) => {
+  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.l = false;
+  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.r = false;
+});
+
+// ---------- 화면 글자 ----------
+const _v = V();
+function screenPos(p) {
+  _v.copy(p).project(camera);
+  return { x: (_v.x * 0.5 + 0.5) * window.innerWidth, y: (-_v.y * 0.5 + 0.5) * window.innerHeight };
+}
+function popup(text, color, world, big) {
+  const s = screenPos(world);
+  const d = document.createElement('div');
+  d.className = 'pop' + (big ? ' big' : '');
+  d.textContent = text; d.style.color = color;
+  d.style.left = `${s.x}px`; d.style.top = `${s.y}px`;
+  $('pops').appendChild(d);
+  setTimeout(() => d.remove(), 1100);
+}
+let toastT = 0;
+function toast(a, b) {
+  $('toast1').textContent = a; $('toast2').textContent = b || '';
+  $('toast').classList.add('show'); toastT = 1.8;
+}
+
+// ---------- 전투 ----------
+const tmp = V(), tmp2 = V();
+function heroPos() { return tmp.set(heroX, 0, heroZ); }
+
+function fire(dt) {
+  const w = WEAPONS[stats.tier];
+  const rate = w.rate * stats.rate * catRateMul();
+  fireT -= dt;
+  if (hero.weapon && hero.weapon.spin) hero.weapon.spin.rotation.z += dt * 30;
+  if (fireT > 0) return;
+  fireT += 1 / rate;
+  if (fireT < -0.2) fireT = 0;
+  const m = hero.muzzle(V());
+  const dmg = w.dmg * stats.dmg * catDmgMul();
+  for (let i = 0; i < w.pellets; i++) {
+    const a = (w.pellets > 1 ? (i / (w.pellets - 1) - 0.5) * w.spread : 0) + (Math.random() - 0.5) * w.jitter * 2;
+    const dir = V(Math.sin(a), 0, Math.cos(a));
+    shotPools[w.shot].add({
+      p: m.clone(), v: dir.multiplyScalar(w.speed), dmg, life: stats.range / w.speed, kind: w.shot, splash: w.splash,
+      ry: a, rx: 0, s: 1,
+    });
+  }
+  hero.kick(stats.tier === 4 ? 1.3 : stats.tier === 3 ? 1 : 0.45);
+  muzzle.position.copy(m); muzzle.visible = true; muzzleT = 0.05;
+  muzzle.scale.setScalar((stats.tier >= 3 ? 1.3 : 0.7) * (0.8 + Math.random() * 0.4));
+  muzzle.material.rotation = Math.random() * 6;
+  sfx.shoot(w.shot);
+}
+
+function damage(e, d, at) {
+  if (e.dead) return;
+  if (e.type === 'gates') {
+    const side = e.hitSide;
+    side.prog += d;
+    const steps = Math.floor(side.prog / side.step);
+    if (steps > 0) {
+      side.prog -= steps * side.step;
+      side.v = Math.min(side.stat === 'range' ? 8 : 60, side.v + steps);
+      const h = e.halves[e.sides.indexOf(side)];
+      h.label.lines(STAT_LONG[side.stat], valText(side)); h.setStyle(side.v >= 0, true);
+    }
+    particles.emit(at, { n: 1, color: '#ffe680', speed: 2, size: 0.08, life: 0.3 });
+    return;
+  }
+  e.hp -= d;
+  if (e.m && e.m.flash) e.m.flash.hit();
+  if (e.type === 'enemy') {
+    e.m.bar.set(Math.max(0, e.hp / e.max));
+    sfx.hit();
+    if (e.hp <= 0) kill(e);
+  } else if (e.type === 'boss') {
+    boss.model.flash.hit();
+    if (Math.random() < 0.3) particles.emit(at, { n: 2, color: '#ffd23f', speed: 3, size: 0.1, life: 0.35 });
+  } else {
+    e.m.label.set(Math.max(0, Math.ceil(e.hp)));
+    if (Math.random() < 0.4) particles.emit(at, { n: 2, color: e.type === 'crate' ? '#e3a865' : '#c7ccd9', speed: 3, size: 0.1, life: 0.4 });
+    if (e.hp <= 0) breakObj(e, true);
+  }
+}
+
+function kill(e) {
+  e.dead = true;
+  const p = V(e.x, 0.6, e.z);
+  particles.emit(p, { n: 14, color: e.kind === 'robot' ? '#8f6be0' : '#9a95a6', speed: 5, up: 4, size: 0.14, life: 0.7 });
+  particles.emit(p, { n: 6, color: '#ffffff', speed: 3, up: 3, size: 0.1, life: 0.5 });
+  sfx.kill();
+  const n = e.kind === 'brute' ? 4 : 1;
+  for (let i = 0; i < n; i++) dropCoin(V(e.x + (Math.random() - 0.5), 0.8, e.z));
+  removeEnt(e);
+}
+function dropCoin(p) {
+  const mesh = createCoin(); mesh.position.copy(p); scene.add(mesh);
+  coins.push({ mesh, v: V((Math.random() - 0.5) * 3, 5 + Math.random() * 2, (Math.random() - 0.5) * 2), t: 0 });
+}
+function removeEnt(e) { e.dead = true; scene.remove(e.obj); }
+
+function explode(p, radius, dmg, hurtHero = true) {
+  sfx.boom(); shake = Math.max(shake, 0.6);
+  particles.emit(p, { n: 26, color: '#ffb03a', speed: 7, up: 6, size: 0.22, life: 0.6 });
+  particles.emit(p, { n: 16, color: '#ff5a3a', speed: 5, up: 5, size: 0.18, life: 0.5 });
+  particles.emit(p, { n: 10, color: '#5e5650', speed: 3, up: 4, size: 0.3, life: 0.9, grav: -1, drag: 2 });
+  rings.add(p, { color: '#ffe08a', size: radius * 1.6 });
+  for (const e of ents) {
+    if (e.dead || !(e.type === 'enemy' || e.type === 'barrel' || e.type === 'crate' || e.type === 'wall')) continue;
+    const dx = e.x - p.x, dz = e.z - p.z;
+    if (dx * dx + dz * dz < radius * radius) damage(e, dmg, V(e.x, 0.6, e.z));
+  }
+  if (hurtHero) {
+    const dx = heroX - p.x, dz = heroZ - p.z;
+    if (dx * dx + dz * dz < 2.2 * 2.2) hurt(25);
+  }
+}
+
+function breakObj(e, byShot) {
+  if (e.dead) return;
+  removeEnt(e);
+  const p = V(e.x, 0.8, e.z);
+  if (e.type === 'crate') {
+    particles.emit(p, { n: 22, color: '#c98b4a', speed: 6, up: 6, size: 0.2, life: 0.8, grav: 14 });
+    sfx.boom();
+    if (byShot) upgradeWeapon(); else hurt(15);
+  } else if (e.type === 'wall') {
+    for (let i = 0; i < 4; i++) particles.emit(V(e.x0 + Math.random() * (e.x1 - e.x0), 0.8, e.z), { n: 8, color: i % 2 ? '#8b93a7' : '#ffcc2e', speed: 6, up: 6, size: 0.24, life: 0.8, grav: 14 });
+    sfx.boom(); shake = Math.max(shake, 0.4);
+  } else if (e.type === 'barrel') {
+    explode(p, 2.8, 9999, true);
+  }
+}
+
+function upgradeWeapon() {
+  if (stats.tier >= 4) { stats.dmg *= 1.2; popup('공격 +20%', '#ffd23f', V(heroX, 2.4, heroZ), true); return; }
+  stats.tier++;
+  hero.setWeapon(buildWeapon(stats.tier));
+  sfx.upgrade();
+  toast('무기 업그레이드!', WEAPONS[stats.tier].name);
+  rings.add(V(heroX, 0.1, heroZ), { color: '#ffd23f', size: 3 });
+  particles.emit(V(heroX, 1, heroZ), { n: 30, color: '#ffd23f', speed: 4, up: 6, size: 0.12, life: 0.9, grav: 6 });
+  hero.hop();
+}
+
+function hurt(d) {
+  if (invuln > 0 || state === 'dead' || state === 'win') return;
+  hp -= d; invuln = 0.35; shake = Math.max(shake, 0.5);
+  hero.hit(); sfx.hurt();
+  popup(`-${d}`, '#ff5a6e', V(heroX, 2, heroZ));
+  $('vignette').classList.remove('hit'); void $('vignette').offsetWidth; $('vignette').classList.add('hit');
+  if (hp <= 0) { hp = 0; die(); }
+}
+function die() {
+  state = 'dead'; stateT = 0; hero.mode = 'dead'; sfx.lose();
+}
+
+// 발사체 이동과 충돌
+function updateShots(dt) {
+  for (const k in shotPools) {
+    const pool = shotPools[k], it = pool.items;
+    for (let i = it.length - 1; i >= 0; i--) {
+      const b = it[i];
+      const z0 = b.p.z;
+      b.p.addScaledVector(b.v, dt);
+      b.life -= dt;
+      if (b.kind === 'yarn') b.rx += dt * 20;
+      if (b.kind === 'rocket' && Math.random() < 0.7) particles.emit(b.p.clone(), { n: 1, color: Math.random() < 0.5 ? '#ffd9a0' : '#d8d2cc', speed: 0.4, up: 0.4, size: 0.12, life: 0.45, grav: -1 });
+      let hit = null;
+      for (const e of ents) {
+        if (e.dead) continue;
+        if (e.type === 'enemy') {
+          if (!e.active && e.z - heroZ > stats.range + 2) continue;
+          const dx = b.p.x - e.x, dz = b.p.z - e.z, r = e.r + 0.12;
+          if (dx * dx + dz * dz < r * r) { hit = e; break; }
+        } else if (e.type === 'crate' || e.type === 'wall' || e.type === 'barrel') {
+          if (Math.abs(b.p.x - e.x) < e.hw && b.p.z > e.z - e.hd - 0.3 && z0 < e.z + e.hd) { hit = e; break; }
+        } else if (e.type === 'gates' && !e.done) {
+          if (z0 <= e.z && b.p.z >= e.z) {
+            const s = b.p.x < 0 ? 0 : 1, side = e.sides[s];
+            if (side && side.shoot) { e.hitSide = side; hit = e; break; }
+          }
+        }
+      }
+      if (!hit && state === 'boss' && boss.hp > 0) {
+        if (Math.abs(b.p.x - boss.x) < boss.model.width * 0.62 + 0.2 && b.p.z > boss.z - 1.5) hit = { type: 'boss' };
+      }
+      if (hit) {
+        if (b.splash) explode(b.p.clone(), b.splash, b.dmg * 0.6, false);
+        if (hit.type === 'boss') { boss.hp -= b.dmg; damage(hit, 0, b.p); }
+        else damage(hit, b.dmg, b.p.clone());
+        particles.emit(b.p.clone(), { n: 2, color: SHOT_COLOR[b.kind], speed: 2.5, up: 2, size: 0.08, life: 0.25 });
+        it[i] = it[it.length - 1]; it.pop();
+      } else if (b.life <= 0) { it[i] = it[it.length - 1]; it.pop(); }
+    }
+    pool.flush();
+  }
+}
+
+// ---------- 갱신 ----------
+function update(dt) {
+  time += dt; stateT += dt;
+  if (toastT > 0 && (toastT -= dt) <= 0) $('toast').classList.remove('show');
+  shake = Math.max(0, shake - dt * 2.2);
+  invuln = Math.max(0, invuln - dt);
+  if (muzzleT > 0 && (muzzleT -= dt) <= 0) muzzle.visible = false;
+  if (keys.l) targetX = clamp(targetX - 8 * dt, -MOVE_W, MOVE_W);
+  if (keys.r) targetX = clamp(targetX + 8 * dt, -MOVE_W, MOVE_W);
+
+  if (state === 'menu') {
+    for (const k in menuCats) menuCats[k].update(dt);
+    const sel = menuCats[save.cat];
+    selectRing.position.x = sel.root.position.x;
+    selectRing.scale.setScalar(HERO_SCALE * (1 + Math.sin(time * 4) * 0.06));
+  } else if (state === 'intro') {
+    introT = Math.min(1, introT + dt / 1.3);
+    hero.root.position.x = lerp(hero.root.position.x, 0, Math.min(1, dt * 5));
+    hero.root.rotation.y = lerp(hero.root.rotation.y, 0, Math.min(1, dt * 5));
+    heroX = hero.root.position.x;
+    hero.update(dt);
+    if (introT >= 1) { state = 'play'; hero.mode = 'run'; $('hint').hidden = false; setTimeout(() => { $('hint').hidden = true; }, 2600); }
+  } else if (state === 'play' || state === 'boss') {
+    const prevX = heroX;
+    heroX += (targetX - heroX) * Math.min(1, dt * 12);
+    if (state === 'play') {
+      speed += (RUN_SPEED - speed) * Math.min(1, dt * 4);
+      heroZ += speed * dt;
+    }
+    hero.root.position.set(heroX, 0, heroZ);
+    hero.root.rotation.y = clamp((heroX - prevX) / Math.max(dt, 1e-3) * 0.05, -0.45, 0.45);
+    hero.root.rotation.z = -hero.root.rotation.y * 0.3;
+    hero.update(dt);
+    fire(dt);
+    updateWorld(dt);
+    if (state === 'play' && heroZ >= len) {
+      state = 'boss'; stateT = 0; hero.mode = 'idle';
+      $('bossbar').hidden = false;
+      toast('청소기 대마왕!', '먼지 덩어리를 피하면서 쏘세요');
+    }
+    if (state === 'boss') updateBoss(dt);
+  } else if (state === 'dead') {
+    hero.update(dt);
+    updateWorld(dt, true);
+    if (stateT > 1.6) showResult(false);
+  } else if (state === 'win') {
+    hero.update(dt);
+    if (stateT > 2.2) showResult(true);
+  }
+
+  if (boss && state !== 'menu') boss.model.update(dt, heroX);
+  updateShots(dt);
+  particles.update(dt);
+  rings.update(dt);
+  updateCoins(dt);
+  for (const c of clouds) { c.position.x += dt * 0.6; if (c.position.x > 70) c.position.x = -70; }
+  updateCamera(dt);
+  updateHud();
+}
+
+function updateWorld(dt, frozen) {
+  const hx = heroX, hz = heroZ;
+  for (const e of ents) {
+    if (e.dead) continue;
+    if (e.z < hz - 12) { removeEnt(e); continue; }
+    if (e.type === 'enemy') {
+      if (!e.active && e.z - hz < 30) e.active = true;
+      if (e.active && !frozen) {
+        e.z -= e.spd * dt;
+        if (e.kind !== 'robot') e.x += clamp(hx - e.x, -1, 1) * dt * (e.kind === 'brute' ? 0.6 : 1.1);
+        e.obj.position.set(e.x, 0, e.z);
+        const dx = e.x - hx, dz = e.z - hz, r = e.r + 0.5;
+        if (dx * dx + dz * dz < r * r) {
+          hurt(e.dmg);
+          particles.emit(V(e.x, 0.6, e.z), { n: 12, color: '#9a95a6', speed: 4, up: 4, size: 0.14, life: 0.6 });
+          removeEnt(e);
+          continue;
+        }
+      }
+      e.m.update(dt, e.active && !frozen);
+    } else if (e.type === 'gates') {
+      if (!e.done && hz >= e.z) {
+        e.done = true;
+        const s = hx < 0 ? 0 : 1, side = e.sides[s];
+        if (side) applyGate(side);
+      }
+      if (e.done) {
+        e.fade -= dt * 3;
+        e.halves.forEach((h) => h && h.fade(Math.max(0, e.fade)));
+        if (e.fade <= 0) removeEnt(e);
+      }
+    } else if (e.type === 'crate') {
+      e.m.icon.rotation.y += dt * 2;
+      e.m.icon.position.y = 3 + Math.sin(time * 3) * 0.15;
+      e.m.flash.update(dt);
+      if (Math.abs(e.z - hz) < 1.1 && Math.abs(e.x - hx) < 1.2) breakObj(e, false);
+    } else if (e.type === 'wall') {
+      e.m.flash.update(dt);
+      if (Math.abs(e.z - hz) < 0.7 && hx > e.x0 - 0.3 && hx < e.x1 + 0.3) { hurt(35); breakObj(e, false); }
+    } else if (e.type === 'barrel') {
+      e.m.flash.update(dt);
+      const dx = e.x - hx, dz = e.z - hz;
+      if (dx * dx + dz * dz < 0.9) breakObj(e, false);
+    } else if (e.type === 'fish') {
+      e.obj.rotation.y += dt * 3; e.obj.position.y = 1 + Math.sin(time * 4) * 0.15;
+      const dx = e.x - hx, dz = e.z - hz;
+      if (dx * dx + dz * dz < 1.2) {
+        const heal = Math.round(hpMax * 0.3);
+        hp = Math.min(hpMax, hp + heal);
+        popup(`체력 +${heal}`, '#7dffa8', V(hx, 2.2, hz), true);
+        sfx.heal();
+        particles.emit(V(hx, 1, hz), { n: 16, color: '#7dffa8', speed: 3, up: 4, size: 0.1, life: 0.7, grav: 4 });
+        removeEnt(e);
+      }
+    }
+  }
+  if (Math.random() < 0.02) ents = ents.filter((e) => !e.dead);
+}
+
+function applyGate(side) {
+  const good = side.v >= 0;
+  if (side.stat === 'dmg') stats.dmg = Math.max(0.2, stats.dmg * (1 + side.v / 100));
+  else if (side.stat === 'rate') stats.rate = Math.max(0.2, stats.rate * (1 + side.v / 100));
+  else stats.range = clamp(stats.range + side.v, 8, 30);
+  popup(gateText(side), good ? '#8fd0ff' : '#ff7a8a', V(heroX, 2.4, heroZ), true);
+  if (good) { sfx.good(); rings.add(V(heroX, 0.1, heroZ), { color: '#8fd0ff', size: 2.2 }); } else { sfx.bad(); shake = Math.max(shake, 0.2); }
+}
+
+function updateBoss(dt) {
+  // 보스가 다가와서 자리 잡기
+  const stopZ = heroZ + 9.5;
+  if (boss.z > stopZ) boss.z -= dt * 2.4;
+  boss.x += (clamp(heroX, -1.2, 1.2) - boss.x) * dt * 0.6;
+  boss.model.root.position.set(boss.x, 0, boss.z);
+  // 먼지 덩어리 던지기
+  bossAtk -= dt;
+  if (bossAtk <= 0 && boss.z <= stopZ + 2) {
+    const phase = boss.hp / boss.max;
+    const n = phase < 0.35 ? 3 : phase < 0.7 ? 2 : 1;
+    bossAtk = Math.max(1.0, 2.4 - save.level * 0.06) + (n - 1) * 0.3;
+    for (let i = 0; i < n; i++) {
+      const tx = clamp(heroX + (i - (n - 1) / 2) * 2.2 + (Math.random() - 0.5) * 0.6, -MOVE_W, MOVE_W);
+      const mesh = new THREE.Mesh(dustGeo, dustMat); mesh.castShadow = true;
+      const mark = new THREE.Mesh(markGeo, new THREE.MeshBasicMaterial({ color: '#ff3b5c', transparent: true, opacity: 0.8, depthWrite: false }));
+      mark.position.set(tx, 0.04, heroZ); mark.renderOrder = 3;
+      scene.add(mesh, mark);
+      dusts.push({ mesh, mark, from: V(boss.x - 1.6, 3.6, boss.z - 1.2), to: V(tx, 0, heroZ), t: -i * 0.12 });
+    }
+    sfx.throwDust();
+  }
+  for (let i = dusts.length - 1; i >= 0; i--) {
+    const d = dusts[i];
+    d.t += dt / 1.15;
+    const t = clamp(d.t, 0, 1);
+    d.mesh.position.lerpVectors(d.from, d.to, t);
+    d.mesh.position.y = lerp(d.from.y, 0.5, t) + Math.sin(t * Math.PI) * 4;
+    d.mesh.rotation.x += dt * 6;
+    d.mark.scale.setScalar(0.5 + t * 0.6);
+    d.mark.material.opacity = 0.3 + t * 0.6;
+    if (d.t >= 1) {
+      particles.emit(d.to.clone().setY(0.4), { n: 18, color: '#8d827a', speed: 5, up: 4, size: 0.22, life: 0.7 });
+      rings.add(d.to, { color: '#d8cfc6', size: 2 });
+      if (Math.abs(heroX - d.to.x) < 1.05) hurt(boss.dmg);
+      scene.remove(d.mesh, d.mark); d.mark.material.dispose();
+      dusts.splice(i, 1);
+    }
+  }
+  if (boss.hp <= 0 && state === 'boss') {
+    state = 'win'; stateT = 0; hero.mode = 'win'; sfx.win();
+    for (let i = 0; i < 4; i++) setTimeout(() => explode(V(boss.x + (Math.random() - 0.5) * 3, 1 + Math.random() * 3, boss.z), 0, 0, false), i * 180);
+    setTimeout(() => { if (boss) { boss.model.root.visible = false; particles.emit(V(boss.x, 2, boss.z), { n: 60, color: '#7b3fd1', speed: 9, up: 9, size: 0.3, life: 1.1 }); } }, 700);
+    for (let i = 0; i < 12; i++) dropCoin(V(boss.x + (Math.random() - 0.5) * 3, 2, boss.z - 2));
+    for (const d of dusts) scene.remove(d.mesh, d.mark);
+    dusts = [];
+  }
+}
+
+function updateCoins(dt) {
+  for (let i = coins.length - 1; i >= 0; i--) {
+    const c = coins[i];
+    c.t += dt;
+    c.mesh.rotation.y += dt * 10;
+    if (c.t < 0.35) { c.v.y -= 18 * dt; c.mesh.position.addScaledVector(c.v, dt); }
+    else {
+      tmp2.set(heroX, 1, heroZ);
+      c.mesh.position.lerp(tmp2, Math.min(1, dt * (6 + c.t * 10)));
+      if (c.mesh.position.distanceTo(tmp2) < 0.5) { runCoins += 1; sfx.coin(); scene.remove(c.mesh); coins.splice(i, 1); }
+    }
+  }
+}
+
+function updateCamera(dt) {
+  let pos, look;
+  if (state === 'menu') {
+    pos = V(0, 2.0, 5.2); look = V(0, -0.35, 0);
+  } else {
+    const r = 6.3 * camDist, h = 4.6 * camDist;
+    const behind = V(heroX * 0.6, h, heroZ - r);
+    const ahead = V(heroX * 0.75, 1.1, heroZ + 6.5);
+    if (state === 'boss' || state === 'win') { behind.y += 1.4; behind.z -= 1.4; ahead.z += 3; ahead.y = 2; }
+    if (state === 'intro') {
+      const a = introT * introT * (3 - 2 * introT) * Math.PI;
+      const rr = lerp(5.2, r, introT), hh = lerp(2.0, h, introT);
+      pos = V(Math.sin(a) * (rr * 0.6 + 2), hh + Math.sin(a) * 1.5, Math.cos(a) * rr);
+      look = V(0, lerp(-0.35, 1.1, introT), lerp(0, 6.5, introT * introT));
+      camPos.copy(pos); camLook.copy(look);
+    } else { pos = behind; look = ahead; }
+  }
+  if (state !== 'intro') {
+    const k = Math.min(1, dt * (state === 'menu' ? 3 : 6));
+    camPos.lerp(pos, k); camLook.lerp(look, k);
+  }
+  camera.position.copy(camPos);
+  if (shake > 0) camera.position.add(V((Math.random() - 0.5) * shake * 0.5, (Math.random() - 0.5) * shake * 0.4, 0));
+  camera.lookAt(camLook);
+  sky.position.copy(camera.position);
+  // 그림자 상자는 주인공을 따라간다
+  const fz = state === 'menu' ? 0 : heroZ;
+  sun.position.set(heroX + 6, 14, fz - 4);
+  sun.target.position.set(heroX, 0, fz + 6);
+}
+
+// ---------- HUD ----------
+let hudCache = '';
+function updateHud() {
+  if (state === 'menu' || state === 'result') return;
+  $('hpFill').style.width = `${(hp / hpMax) * 100}%`;
+  $('hpText').textContent = `${Math.ceil(hp)} / ${hpMax}`;
+  $('prog').style.width = `${clamp(heroZ / len, 0, 1) * 100}%`;
+  const key = `${stats.tier}|${runCoins}|${stats.dmg.toFixed(2)}|${stats.rate.toFixed(2)}|${stats.range}`;
+  if (key !== hudCache) {
+    hudCache = key;
+    $('coinText').textContent = save.coins + runCoins;
+    $('wName').textContent = WEAPONS[stats.tier].name;
+    $('wPips').innerHTML = WEAPONS.map((_, i) => `<i class="${i <= stats.tier ? 'on' : ''}"></i>`).join('');
+    $('wStats').textContent = `공격 ×${stats.dmg.toFixed(2)} · 연사 ×${stats.rate.toFixed(2)} · 사거리 ${stats.range}`;
+  }
+  if (boss) $('bossFill').style.width = `${Math.max(0, boss.hp / boss.max) * 100}%`;
+}
+
+// ---------- 메뉴 / 결과 ----------
+function showHud(on) { $('hud').hidden = !on; $('weaponChip').hidden = !on; }
+function renderMenu() {
+  $('menuStage').textContent = `STAGE ${save.level}`;
+  $('menuCoins').textContent = save.coins;
+  for (const k of ['kung', 'nodeok']) {
+    const b = $(`pick-${k}`);
+    b.classList.toggle('on', save.cat === k);
+    b.setAttribute('aria-pressed', save.cat === k ? 'true' : 'false');
+  }
+  const box = $('ups'); box.innerHTML = '';
+  for (const u of UPS) {
+    const l = save.up[u.key], cost = upCost(l);
+    const b = document.createElement('button');
+    b.type = 'button'; b.id = `up-${u.key}`;
+    b.className = 'up' + (save.coins < cost ? ' poor' : '');
+    b.innerHTML = `<span class="un">${u.name}</span><span class="ul">Lv.${l + 1} · ${u.desc(l)}</span><span class="uc"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#ffcf33" stroke="#b88600" stroke-width="1.5"/></svg>${cost}</span>`;
+    b.setAttribute('aria-label', `${u.name} 강화, ${cost} 코인`);
+    b.addEventListener('click', () => {
+      initAudio();
+      if (save.coins < cost) { sfx.bad(); return; }
+      save.coins -= cost; save.up[u.key]++; persist(); sfx.upgrade(); renderMenu();
+    });
+    box.appendChild(b);
+  }
+}
+function pickCat(k) {
+  initAudio();
+  if (save.cat !== k) { save.cat = k; persist(); menuCats[k].hop(); sfx.good(); }
+  hero = menuCats[k];
+  renderMenu();
+}
+function showMenu() {
+  state = 'menu';
+  setupMenuScene();
+  $('menu').hidden = false; $('result').hidden = true; showHud(false); $('bossbar').hidden = true;
+  renderMenu();
+}
+function startGame(fromMenu) {
+  initAudio();
+  if (!fromMenu) { setupMenuScene(); }
+  const other = save.cat === 'kung' ? 'nodeok' : 'kung';
+  const oc = menuCats[other];
+  particles.emit(V(oc.root.position.x, 0.8, 0), { n: 18, color: '#ffffff', speed: 3, up: 3, size: 0.18, life: 0.6 });
+  scene.remove(oc.root);
+  hero = menuCats[save.cat];
+  resetRun();
+  hero.root.position.x = save.cat === 'kung' ? -1.05 : 1.05;
+  hero.root.rotation.y = save.cat === 'kung' ? 0.25 : -0.25;
+  hero.mode = 'idle';
+  selectRing.visible = false;
+  $('portrait').src = `assets/${save.cat}_2_L.png`;
+  $('menu').hidden = true; $('result').hidden = true; showHud(true); $('bossbar').hidden = true;
+  $('hudStage').textContent = `STAGE ${save.level}`;
+  hudCache = '';
+  state = fromMenu ? 'intro' : 'intro'; introT = fromMenu ? 0 : 0.35; stateT = 0;
+}
+function showResult(win) {
+  state = 'result';
+  let earned = runCoins;
+  if (win) {
+    const bonus = 30 + save.level * 15;
+    earned += bonus;
+    $('resTitle').textContent = 'STAGE CLEAR!'; $('resTitle').className = 'res-title win';
+    $('resSub').textContent = `${WEAPONS[stats.tier].name}로 청소기 대마왕을 물리쳤어요`;
+    $('resBreak').textContent = `주운 코인 ${runCoins} + 클리어 보너스 ${bonus}`;
+    $('nextBtn').textContent = '다음 스테이지';
+    save.best = Math.max(save.best, save.level); save.level++;
+  } else {
+    $('resTitle').textContent = '쓰러졌어요…'; $('resTitle').className = 'res-title lose';
+    $('resSub').textContent = `${Math.round(clamp(heroZ / len, 0, 1) * 100)}% 지점까지 갔어요`;
+    $('resBreak').textContent = `주운 코인 ${runCoins}`;
+    $('nextBtn').textContent = '다시 도전';
+  }
+  save.coins += earned; persist();
+  $('resCoins').textContent = earned;
+  showHud(false); $('bossbar').hidden = true; $('result').hidden = false;
+  $('nextBtn').focus({ preventScroll: true });
+}
+
+$('pick-kung').addEventListener('click', () => pickCat('kung'));
+$('pick-nodeok').addEventListener('click', () => pickCat('nodeok'));
+$('startBtn').addEventListener('click', () => startGame(true));
+$('nextBtn').addEventListener('click', () => startGame(false));
+$('homeBtn').addEventListener('click', () => showMenu());
+$('muteBtn').addEventListener('click', () => {
+  audio.muted = !audio.muted;
+  $('muteBtn').classList.toggle('off', audio.muted);
+  $('muteBtn').setAttribute('aria-label', audio.muted ? '소리 켜기' : '소리 끄기');
+});
+document.addEventListener('visibilitychange', () => { last = performance.now(); });
+
+// ---------- 루프 ----------
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  update(dt);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+// 자동 플레이 검증용 훅
+window.__rg = {
+  step: (dt) => update(dt),
+  get: () => ({ state, heroX, heroZ, hp, hpMax, len, ents, stats, boss, runCoins }),
+  setTarget: (x) => { targetX = clamp(x, -MOVE_W, MOVE_W); },
+  start: () => startGame(true),
+  save,
+};
+
+showMenu();
+// 글꼴이 늦게 오면 3D 글자를 다시 그린다
+Promise.all([document.fonts?.load('80px "Black Han Sans"'), document.fonts?.load('40px "Jua"')]).catch(() => {}).then(() => {
+  for (const e of ents) {
+    if (e.halves) e.halves.forEach((h, i) => h && (h.label.text = null, h.label.lines(STAT_LONG[e.sides[i].stat], valText(e.sides[i]))));
+    else if (e.m && e.m.label) { e.m.label.text = null; e.m.label.set(Math.ceil(e.hp)); }
+  }
+});
+$('startBtn').disabled = false;
+requestAnimationFrame(frame);
