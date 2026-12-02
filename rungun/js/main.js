@@ -11,6 +11,8 @@ import { initAudio, sfx, audio } from './audio.js';
 const RW = 4;           // 도로 반폭
 const MOVE_W = 3.4;     // 주인공이 움직일 수 있는 폭
 const RUN_SPEED = 8;
+// 지금은 3D 모델이 있는 쿵만 플레이 (노덕 모델이 생기면 'nodeok'을 다시 넣는다)
+const PLAYABLE = ['kung'];
 const HERO_SCALE = 1.4;
 const $ = (id) => document.getElementById(id);
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -314,15 +316,17 @@ function resetRun() {
 }
 
 // ---------- 메뉴 장면 ----------
+const menuX = (k) => (PLAYABLE.length < 2 ? 0 : k === 'kung' ? -1.05 : 1.05);
 function setupMenuScene() {
   clearLevel();
   spawnLevel();
-  for (const k of ['kung', 'nodeok']) {
+  if (!PLAYABLE.includes(save.cat)) save.cat = PLAYABLE[0];
+  for (const k of PLAYABLE) {
     if (!menuCats[k]) menuCats[k] = makeCat(k);
     const c = menuCats[k];
     c.setWeapon(buildWeapon(0));
-    c.root.position.set(k === 'kung' ? -1.05 : 1.05, 0, 0);
-    c.root.rotation.set(0, k === 'kung' ? 0.25 : -0.25, 0);
+    c.root.position.set(menuX(k), 0, 0);
+    c.root.rotation.set(0, -menuX(k) * 0.24, 0);
     c.mode = 'menu';
     scene.add(c.root);
   }
@@ -795,7 +799,10 @@ function showHud(on) { $('hud').hidden = !on; $('weaponChip').hidden = !on; }
 function renderMenu() {
   $('menuStage').textContent = `STAGE ${save.level}`;
   $('menuCoins').textContent = save.coins;
-  for (const k of ['kung', 'nodeok']) {
+  $('pick-nodeok').hidden = !PLAYABLE.includes('nodeok');
+  $('picks').classList.toggle('solo', PLAYABLE.length < 2);
+  $('pickLabel').textContent = PLAYABLE.length < 2 ? '주인공' : '고양이 고르기';
+  for (const k of PLAYABLE) {
     const b = $(`pick-${k}`);
     b.classList.toggle('on', save.cat === k);
     b.setAttribute('aria-pressed', save.cat === k ? 'true' : 'false');
@@ -831,14 +838,15 @@ function showMenu() {
 function startGame(fromMenu) {
   initAudio();
   if (!fromMenu) { setupMenuScene(); }
-  const other = save.cat === 'kung' ? 'nodeok' : 'kung';
-  const oc = menuCats[other];
-  particles.emit(V(oc.root.position.x, 0.8, 0), { n: 18, color: '#ffffff', speed: 3, up: 3, size: 0.18, life: 0.6 });
-  scene.remove(oc.root);
+  for (const k of PLAYABLE) {
+    if (k === save.cat || !menuCats[k]) continue;
+    particles.emit(V(menuCats[k].root.position.x, 0.8, 0), { n: 18, color: '#ffffff', speed: 3, up: 3, size: 0.18, life: 0.6 });
+    scene.remove(menuCats[k].root);
+  }
   hero = menuCats[save.cat];
   resetRun();
-  hero.root.position.x = save.cat === 'kung' ? -1.05 : 1.05;
-  hero.root.rotation.y = save.cat === 'kung' ? 0.25 : -0.25;
+  hero.root.position.x = menuX(save.cat);
+  hero.root.rotation.y = -menuX(save.cat) * 0.24;
   hero.mode = 'idle';
   selectRing.visible = false;
   $('portrait').src = `assets/${save.cat}_2_L.png`;
@@ -900,7 +908,7 @@ window.__rg = {
   save,
 };
 
-await Promise.all(['kung', 'nodeok'].map((k) => loadGlbCat(`assets/models/${k}.gltf.json`).then((g) => { GLB[k] = g; }).catch(() => {})));
+await Promise.all(PLAYABLE.map((k) => loadGlbCat(`assets/models/${k}.gltf.json`).then((g) => { GLB[k] = g; }).catch(() => {})));
 showMenu();
 // 글꼴이 늦게 오면 3D 글자를 다시 그린다
 Promise.all([document.fonts?.load('80px "Black Han Sans"'), document.fonts?.load('40px "Jua"')]).catch(() => {}).then(() => {

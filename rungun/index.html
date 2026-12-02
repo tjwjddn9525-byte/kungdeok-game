@@ -103,6 +103,9 @@
   .pick .pp { font-size: 12px; color: var(--mint); line-height: 1.3; }
   .pick.on { border-color: var(--gold); background: var(--plum-3); transform: translateY(-3px); box-shadow: 0 0 0 4px rgba(255, 207, 51, .18); }
   .pick.on::after { content: "선택"; position: absolute; top: -10px; right: 10px; background: var(--gold); color: var(--plum); font-size: 12px; padding: 2px 8px; border-radius: 999px; }
+  .picks.solo { grid-template-columns: 1fr; }
+  .picks.solo .pick.on::after { content: none; }
+  .picks.solo .pick { transform: none; }
   .ups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .up { border: 0; border-radius: 14px; background: var(--plum-2); padding: 8px 4px 7px; display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer; box-shadow: 0 4px 0 #1d142c; }
   .up:active { transform: translateY(3px); box-shadow: 0 1px 0 #1d142c; }
@@ -178,8 +181,8 @@
         <span class="stage" id="menuStage">STAGE 1</span>
         <span class="coins"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#ffcf33" stroke="#b88600" stroke-width="1.5"/><path d="M5 8.5c1.5-2 4.5-2.4 6-.5l1.4-1v3l-1.4-1c-1.5 1.8-4.5 1.5-6-.5z" fill="#b88600"/></svg><span id="menuCoins">0</span></span>
       </div>
-      <div class="label">고양이 고르기</div>
-      <div class="picks">
+      <div class="label" id="pickLabel">고양이 고르기</div>
+      <div class="picks" id="picks">
         <button class="pick" id="pick-kung" type="button" aria-pressed="true"><img src="assets/kung_2_L.png" alt=""><span class="pn">쿵<small>은빛 연사왕</small></span><span class="pp">연사 속도 +35%</span></button>
         <button class="pick" id="pick-nodeok" type="button" aria-pressed="false"><img src="assets/nodeok_2_L.png" alt=""><span class="pn">노덕<small>묵직한 한 방</small></span><span class="pp">공격력 +30%<br>체력 +20%</span></button>
       </div>
