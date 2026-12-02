@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { FOG } from './toon.js';
 import { createCat, CATS } from './cat.js';
+import { loadGlbCat, buildGlbCat } from './glbcat.js';
 import { WEAPONS, buildWeapon, shotGeometry, SHOT_COLOR } from './weapons.js';
 import { createMouse, createRobot, createBoss, createGateHalf, createCrate, createWall, createBarrel, createFish, createCoin, buildWorld, createCloud } from './models.js';
 import { InstPool, Particles, createMuzzleFlash, Rings } from './fx.js';
@@ -292,9 +293,17 @@ function spawnLevel() {
 }
 
 // ---------- 주인공 ----------
+// AI로 만든 3D 모델(assets/models/<고양이>.glb)이 있으면 그것을, 없으면 코드로 만든 모델을 쓴다
+const GLB = {};
+// rig: 모델을 분석해서 정한 몸 중심축, 엉덩이/팔/목 높이, 꼬리 방향
+const GLB_OPTS = {
+  kung: { height: 1.85, yaw: 0, rig: { cx: -0.12, cz: 0.27, hipY: 0.38, armY: 0.95, armHalf: 0.4, neckY: 1.08, tailDir: [0.72, -0.70], tailT: 0.55, legX: 0.17 } },
+  nodeok: { height: 1.85, yaw: 0 },
+};
+function makeCat(kind) { return GLB[kind] ? buildGlbCat(GLB[kind], kind, GLB_OPTS[kind]) : createCat(kind); }
 function setHero(kind) {
   if (hero && hero !== menuCats[kind]) scene.remove(hero.root);
-  hero = menuCats[kind] || createCat(kind);
+  hero = menuCats[kind] || makeCat(kind);
 }
 function resetRun() {
   stats.tier = 0; stats.dmg = 1; stats.rate = 1; stats.range = 16;
@@ -309,7 +318,7 @@ function setupMenuScene() {
   clearLevel();
   spawnLevel();
   for (const k of ['kung', 'nodeok']) {
-    if (!menuCats[k]) menuCats[k] = createCat(k);
+    if (!menuCats[k]) menuCats[k] = makeCat(k);
     const c = menuCats[k];
     c.setWeapon(buildWeapon(0));
     c.root.position.set(k === 'kung' ? -1.05 : 1.05, 0, 0);
@@ -891,6 +900,7 @@ window.__rg = {
   save,
 };
 
+await Promise.all(['kung', 'nodeok'].map((k) => loadGlbCat(`assets/models/${k}.glb`).then((g) => { GLB[k] = g; }).catch(() => {})));
 showMenu();
 // 글꼴이 늦게 오면 3D 글자를 다시 그린다
 Promise.all([document.fonts?.load('80px "Black Han Sans"'), document.fonts?.load('40px "Jua"')]).catch(() => {}).then(() => {
