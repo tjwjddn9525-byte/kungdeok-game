@@ -353,6 +353,7 @@ const endDrag = () => { drag = null; };
 canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
 window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') { setPaused(!paused); return; }
   if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.l = true;
   if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.r = true;
 });
@@ -941,12 +942,37 @@ $('muteBtn').addEventListener('click', () => {
   $('muteBtn').classList.toggle('off', audio.muted);
   $('muteBtn').setAttribute('aria-label', audio.muted ? '소리 켜기' : '소리 끄기');
 });
-document.addEventListener('visibilitychange', () => { last = performance.now(); });
+// ---------- 일시정지 ----------
+let paused = false;
+const canPause = () => state === 'intro' || state === 'play' || state === 'boss';
+function setPaused(p) {
+  if (p && !canPause()) return;
+  if (p === paused) return;
+  paused = p;
+  $('pause').hidden = !p;
+  if (p) {
+    drag = null; keys.l = keys.r = false;
+    $('pauseSub').textContent = `STAGE ${save.level} · ${Math.round(clamp(heroZ / len, 0, 1) * 100)}% · 체력 ${Math.ceil(hp)}/${hpMax}`;
+    music.stop();
+    $('resumeBtn').focus({ preventScroll: true });
+  } else {
+    last = performance.now();
+    if (canPause()) music.play(state === 'boss' ? 'boss' : 'run');
+  }
+}
+$('pauseBtn').addEventListener('click', () => setPaused(true));
+$('resumeBtn').addEventListener('click', () => setPaused(false));
+$('restartBtn').addEventListener('click', () => { setPaused(false); startGame(false); });
+$('quitBtn').addEventListener('click', () => { setPaused(false); showMenu(); });
+// 다른 앱으로 나가거나 화면이 꺼지면 자동으로 멈춘다
+document.addEventListener('visibilitychange', () => { last = performance.now(); if (document.hidden) setPaused(true); });
+window.addEventListener('blur', () => setPaused(true));
 
 // ---------- 루프 ----------
 let last = performance.now();
 function frame(now) {
   let dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (paused) { renderer.render(scene, camera); requestAnimationFrame(frame); return; }
   if (hitStop > 0) { hitStop -= dt; dt *= 0.12; }
   update(dt);
   flushDmg(dt);
