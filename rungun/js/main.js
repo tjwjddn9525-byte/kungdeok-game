@@ -7,6 +7,7 @@ import { WEAPONS, buildWeapon, shotGeometry, SHOT_COLOR } from './weapons.js';
 import { createMouse, createRobot, createBoss, createBossGlb, createGateHalf, createCrate, createWall, createBarrel, createFish, createCoin, buildWorld, createCloud } from './models.js';
 import { InstPool, Particles, createMuzzleFlash, Rings } from './fx.js';
 import { initAudio, sfx, audio, music } from './audio.js';
+import { VEHICLES, vehicleFor, createVehiclePickup } from './vehicles.js';
 
 const RW = 4;           // 도로 반폭
 const MOVE_W = 3.4;     // 주인공이 움직일 수 있는 폭
@@ -88,7 +89,7 @@ const upCost = (l) => Math.round(60 * Math.pow(1.6, l));
 const particles = new Particles(scene);
 const rings = new Rings(scene);
 const shotPools = {};
-for (const k of ['water', 'laser', 'yarn', 'leaf', 'rocket']) {
+for (const k of ['water', 'laser', 'yarn', 'leaf', 'rocket', 'shell', 'missile']) {
   shotPools[k] = new InstPool(scene, shotGeometry(k), new THREE.MeshBasicMaterial({ color: SHOT_COLOR[k] }), 160);
 }
 const muzzle = createMuzzleFlash();
@@ -118,6 +119,7 @@ let ents = [], dusts = [], coins = [];
 let heroX = 0, targetX = 0, heroZ = 0, speed = 0, len = 300;
 let hp = 100, hpMax = 100, invuln = 0, shake = 0, fireT = 0, muzzleT = 0;
 let runCoins = 0, stateT = 0, introT = 0, time = 0, bossAtk = 2;
+let ride = null; // 타고 있는 탈것 { def, m, armor, max, fireT }
 const stats = { tier: 0, dmg: 1, rate: 1, range: 16 };
 const camPos = V(0, 2, 5), camLook = V(0, 0.8, 0);
 
@@ -143,8 +145,11 @@ function genLevel(lv) {
   const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
   const diff = 0.7 + lv * 0.08;
   const L = Math.min(420, 240 + lv * 14);
-  const exp = { tier: 0, dmg: 1, rate: 1 };
-  const dps = () => weaponDps(exp.tier, exp.dmg, exp.rate);
+  const exp = { tier: 0, dmg: 1, rate: 1, ride: 0 };
+  // 탈것을 탄 뒤로는 탈것 화력 일부(부서질 수도 있으니 절반)를 더해서 적 체력을 정한다
+  const dps = () => weaponDps(exp.tier, exp.dmg, exp.rate) * (1 + exp.ride);
+  const rideDef = vehicleFor(lv);
+  let rideAt = rideDef ? L * 0.27 : Infinity;
   const specs = [];
   const crateAt = [0.14, 0.38, 0.6, 0.8].map((f) => f * L);
   let ci = 0, z = 22, last = '';
@@ -155,6 +160,15 @@ function genLevel(lv) {
   const badStat = () => { const stat = rnd() < 0.5 ? 'dmg' : 'rate'; return { stat, v: -ri(2, 4) * 5 }; };
   const applyExp = (g) => { if (g.stat === 'dmg') exp.dmg *= 1 + g.v / 100; else if (g.stat === 'rate') exp.rate *= 1 + g.v / 100; };
   while (z < L - 16) {
+    if (z >= rideAt) {
+      rideAt = Infinity;
+      const x = rnd() < 0.5 ? -2 : 2;
+      specs.push({ type: 'ride', z: z + 4, x, def: rideDef });
+      specs.push({ type: 'wave', z: z + 9, x: -x, n: ri(3, 5), kind: 'mouse', hp: Math.max(5, Math.round(dps() * 0.16 * diff)) });
+      exp.ride = rideDef.share * 0.5;
+      z += 28; last = 'ride';
+      continue;
+    }
     if (ci < crateAt.length && z >= crateAt[ci]) {
       ci++;
       const x = rnd() < 0.5 ? -2 : 2;
@@ -205,7 +219,7 @@ function genLevel(lv) {
   }
   // 보스 체력은 게이트 운에 덜 흔들리게 배율 상한을 둔다
   const mult = Math.min(exp.dmg * exp.rate, 1.3 + lv * 0.06);
-  const bossHp = Math.round(weaponDps(exp.tier, 1, 1) * mult * (10 + lv * 0.8) * diff);
+  const bossHp = Math.round(weaponDps(exp.tier, 1, 1) * mult * (10 + lv * 0.8) * diff * (rideDef ? 1 + rideDef.share * 0.8 : 1));
   return { L, specs, bossHp, diff, rnd };
 }
 
@@ -224,6 +238,7 @@ function clearLevel() {
   coins = [];
   if (world) { scene.remove(world); disposeTree(world); world = null; }
   if (boss) { scene.remove(boss.model.root); disposeTree(boss.model.root); boss = null; }
+  dismount(false);
   for (const k in shotPools) shotPools[k].clear();
   particles.pool.clear(); rings.clear();
 }
@@ -269,6 +284,11 @@ function spawnLevel() {
       m.group.position.set(s.x, 0, s.z); m.label.set(s.hp);
       ents.push({ type: 'barrel', x: s.x, z: s.z, hp: s.hp, max: s.hp, m, obj: m.group, hw: 0.5, hd: 0.5 });
       scene.add(m.group);
+    } else if (s.type === 'ride') {
+      const pk = createVehiclePickup(s.def);
+      pk.group.position.set(s.x, 0, s.z);
+      ents.push({ type: 'ride', x: s.x, z: s.z, def: s.def, pk, obj: pk.group });
+      scene.add(pk.group);
     } else if (s.type === 'fish') {
       const g = createFish(); g.position.set(s.x, 1, s.z);
       ents.push({ type: 'fish', x: s.x, z: s.z, obj: g });
@@ -312,6 +332,7 @@ function setHero(kind) {
 function resetRun() {
   stats.tier = 0; stats.dmg = 1; stats.rate = 1; stats.range = 16;
   hpMax = Math.round(100 * (1 + 0.15 * save.up.hp) * (hero.kind === 'nodeok' ? 1.2 : 1));
+  dismount(false);
   hp = hpMax; invuln = 0; runCoins = 0; heroZ = 0; heroX = 0; targetX = 0; speed = 0; fireT = 0; bossAtk = 2.5;
   hero.setWeapon(buildWeapon(0));
   hero.root.position.set(0, 0, 0); hero.root.rotation.set(0, 0, 0);
@@ -506,11 +527,18 @@ function dropCoin(p) {
 }
 function removeEnt(e) { e.dead = true; scene.remove(e.obj); }
 
-function explode(p, radius, dmg, hurtHero = true) {
-  sfx.boom(); shake = Math.max(shake, 0.6); buzz(40);
-  particles.emit(p, { n: 26, color: '#ffb03a', speed: 7, up: 6, size: 0.22, life: 0.6 });
-  particles.emit(p, { n: 16, color: '#ff5a3a', speed: 5, up: 5, size: 0.18, life: 0.5 });
-  particles.emit(p, { n: 10, color: '#5e5650', speed: 3, up: 4, size: 0.3, life: 0.9, grav: -1, drag: 2 });
+function explode(p, radius, dmg, hurtHero = true, soft = false) {
+  if (soft) {
+    // 탈것 포탄: 자주 터지니 작고 조용하게
+    sfx.pop(); shake = Math.max(shake, 0.12);
+    particles.emit(p, { n: 10, color: '#ffb03a', speed: 5, up: 4, size: 0.18, life: 0.45 });
+    particles.emit(p, { n: 4, color: '#5e5650', speed: 2, up: 3, size: 0.24, life: 0.7, grav: -1, drag: 2 });
+  } else {
+    sfx.boom(); shake = Math.max(shake, 0.6); buzz(40);
+    particles.emit(p, { n: 26, color: '#ffb03a', speed: 7, up: 6, size: 0.22, life: 0.6 });
+    particles.emit(p, { n: 16, color: '#ff5a3a', speed: 5, up: 5, size: 0.18, life: 0.5 });
+    particles.emit(p, { n: 10, color: '#5e5650', speed: 3, up: 4, size: 0.3, life: 0.9, grav: -1, drag: 2 });
+  }
   rings.add(p, { color: '#ffe08a', size: radius * 1.6 });
   for (const e of ents) {
     if (e.dead || !(e.type === 'enemy' || e.type === 'barrel' || e.type === 'crate' || e.type === 'wall')) continue;
@@ -550,8 +578,94 @@ function upgradeWeapon() {
   hero.hop();
 }
 
+// ---------- 탈것 ----------
+function mount(e) {
+  removeEnt(e);
+  const m = e.pk.vehicle;
+  e.pk.group.remove(m.root);
+  m.root.rotation.set(0, 0, 0);
+  m.root.position.set(heroX, 0, heroZ);
+  scene.add(m.root);
+  const max = Math.round(hpMax * e.def.armor);
+  ride = { def: e.def, m, armor: max, max, fireT: 0.4 };
+  hero.mode = 'idle'; hero.hop();
+  sfx.upgrade(); freeze(0.08); buzz(40);
+  toast('탈것 탑승!', `${e.def.name} · ${e.def.weapon}`);
+  rings.add(V(heroX, 0.1, heroZ), { color: '#ffd23f', size: 3.4 });
+  particles.emit(V(heroX, 1, heroZ), { n: 34, color: '#ffd23f', speed: 5, up: 6, size: 0.13, life: 0.9, grav: 6 });
+}
+function dismount(broken) {
+  if (!ride) return;
+  const p = ride.m.root.position.clone().setY(0.8);
+  scene.remove(ride.m.root); disposeTree(ride.m.root);
+  ride = null;
+  if (hero) hero.root.position.y = 0;
+  if (!broken) return;
+  explode(p, 0, 0, false);
+  particles.emit(p, { n: 20, color: '#c7ccd9', speed: 6, up: 7, size: 0.2, life: 0.9, grav: 14 });
+  toast('탈것 고장!', '이제 걸어서 달려요');
+  invuln = 1; hero.hop();
+  if (state === 'play') hero.mode = 'run';
+}
+// 유도 미사일이 쫓아갈 목표: 앞쪽에서 가장 가까운 적 (보스전이면 보스)
+function pickTarget(p) {
+  if (state === 'boss' && boss && boss.hp > 0) return { boss: true };
+  let best = null, bd = Infinity;
+  for (const e of ents) {
+    if (e.dead || e.type !== 'enemy') continue;
+    const dz = e.z - p.z;
+    if (dz < 1 || dz > stats.range + 6) continue;
+    const d = dz + Math.abs(e.x - p.x) * 1.5;
+    if (d < bd) { bd = d; best = e; }
+  }
+  return best;
+}
+function steerShot(b, dt) {
+  const t = b.home;
+  if (t.boss ? !(boss && boss.hp > 0) : t.dead) { b.home = null; return; }
+  const tx = t.boss ? boss.x : t.x, tz = t.boss ? boss.z - 1.2 : t.z;
+  const dx = tx - b.p.x, dz = tz - b.p.z, l = Math.hypot(dx, dz) || 1;
+  const k = Math.min(1, dt * 5);
+  b.v.x += (dx / l * b.spd - b.v.x) * k; b.v.z += (dz / l * b.spd - b.v.z) * k;
+  b.ry = Math.atan2(b.v.x, b.v.z);
+}
+function fireRide(dt) {
+  const d = ride.def;
+  ride.fireT -= dt;
+  if (ride.fireT > 0) return;
+  ride.fireT += 1 / d.rate;
+  if (ride.fireT < -0.2) ride.fireT = 0;
+  // 탈것 화력은 지금 쿵 화력에 비례 (게이트, 강화가 같이 먹힌다)
+  const heroDps = weaponDps(stats.tier, stats.dmg * catDmgMul(), stats.rate * catRateMul());
+  const dmg = heroDps * d.share / (d.rate * d.pellets * (d.splash ? 1.5 : 1));
+  const list = ride.m.volley ? ride.m.muzzles : [ride.m.nextMuzzle()];
+  list.forEach((mo, k) => {
+    const m = mo.getWorldPosition(V());
+    let a = aimAngle(m);
+    if (ride.m.volley) a += (k - (list.length - 1) / 2) * d.spread;
+    const home = d.home ? pickTarget(m) : null;
+    if (home) a += m.x < heroX ? -0.55 : 0.55; // 미사일은 바깥으로 휘었다가 목표로
+    const dir = V(Math.sin(a), 0, Math.cos(a));
+    shotPools[d.shot].add({
+      p: m.clone(), v: dir.multiplyScalar(d.speed), spd: d.speed, dmg, life: (stats.range + 4) / d.speed * (d.home ? 1.6 : 1),
+      kind: d.shot, splash: d.splash, soft: true, fall: d.shot !== 'laser', home, ry: a, rx: 0, s: 1,
+    });
+    particles.emit(m, { n: d.shot === 'shell' ? 6 : 2, color: '#fff3c4', speed: 2, up: 1, size: d.shot === 'shell' ? 0.2 : 0.1, life: 0.2, grav: 0 });
+  });
+  if (d.shot === 'shell') shake = Math.max(shake, 0.15);
+  sfx.ride(d.shot);
+}
+
 function hurt(d) {
   if (invuln > 0 || state === 'dead' || state === 'win') return;
+  if (ride) {
+    // 탈것을 타고 있으면 장갑이 대신 맞는다
+    ride.armor -= d; invuln = 0.3; shake = Math.max(shake, 0.35);
+    ride.m.flash.hit(); sfx.hurt(); buzz(50);
+    popup(`-${d}`, '#8fd0ff', V(heroX, 3, heroZ));
+    if (ride.armor <= 0) dismount(true);
+    return;
+  }
   hp -= d; invuln = 0.35; shake = Math.max(shake, 0.5);
   hero.hit(); sfx.hurt(); buzz(90); freeze(0.06);
   popup(`-${d}`, '#ff5a6e', V(heroX, 2, heroZ));
@@ -572,7 +686,9 @@ function updateShots(dt) {
       b.p.addScaledVector(b.v, dt);
       b.life -= dt;
       if (b.kind === 'yarn') b.rx += dt * 20;
-      if (b.kind === 'rocket' && Math.random() < 0.7) particles.emit(b.p.clone(), { n: 1, color: Math.random() < 0.5 ? '#ffd9a0' : '#d8d2cc', speed: 0.4, up: 0.4, size: 0.12, life: 0.45, grav: -1 });
+      if (b.home) steerShot(b, dt);
+      if (b.fall) b.p.y += (1.0 - b.p.y) * Math.min(1, dt * 3);
+      if ((b.kind === 'rocket' || b.kind === 'missile' || b.kind === 'shell') && Math.random() < 0.7) particles.emit(b.p.clone(), { n: 1, color: Math.random() < 0.5 ? '#ffd9a0' : '#d8d2cc', speed: 0.4, up: 0.4, size: 0.12, life: 0.45, grav: -1 });
       let hit = null;
       for (const e of ents) {
         if (e.dead) continue;
@@ -593,7 +709,7 @@ function updateShots(dt) {
         if (Math.abs(b.p.x - boss.x) < boss.model.width * 0.62 + HIT_R && b.p.z > boss.z - 1.5) hit = { type: 'boss' };
       }
       if (hit) {
-        if (b.splash) explode(b.p.clone(), b.splash, b.dmg * 0.6, false);
+        if (b.splash) explode(b.p.clone(), b.splash, b.dmg * 0.6, false, b.soft);
         if (hit.type === 'boss') { boss.hp -= b.dmg; addDmg(boss, b.dmg, V(boss.x, 4.5, boss.z - 1.5)); damage(hit, 0, b.p); }
         else damage(hit, b.dmg, b.p.clone());
         particles.emit(b.p.clone(), { n: 2, color: SHOT_COLOR[b.kind], speed: 2.5, up: 2, size: 0.08, life: 0.25 });
@@ -633,14 +749,20 @@ function update(dt) {
       speed += (RUN_SPEED - speed) * Math.min(1, dt * 4);
       heroZ += speed * dt;
     }
-    hero.root.position.set(heroX, 0, heroZ);
+    hero.root.position.set(heroX, ride ? ride.def.seatY : 0, heroZ + (ride ? ride.def.seatZ : 0));
     hero.root.rotation.y = clamp((heroX - prevX) / Math.max(dt, 1e-3) * 0.05, -0.45, 0.45);
     hero.root.rotation.z = -hero.root.rotation.y * 0.3;
     hero.update(dt);
     fire(dt);
+    if (ride) {
+      ride.m.root.position.set(heroX, 0, heroZ);
+      ride.m.root.rotation.y = hero.root.rotation.y * 0.7;
+      ride.m.root.rotation.z = hero.root.rotation.z;
+      fireRide(dt);
+    }
     updateWorld(dt);
     if (state === 'play' && heroZ >= len) {
-      state = 'boss'; stateT = 0; hero.mode = 'idle'; music.play('boss');
+      state = 'boss'; stateT = 0; hero.mode = 'idle'; speed = 0; music.play('boss');
       $('bossbar').hidden = false;
       toast('청소기 대마왕!', '먼지 덩어리를 피하면서 쏘세요');
     }
@@ -655,6 +777,7 @@ function update(dt) {
   }
 
   if (boss && state !== 'menu') boss.model.update(dt, heroX);
+  if (ride) ride.m.update(dt, state === 'play' ? speed : 0);
   updateShots(dt);
   particles.update(dt);
   rings.update(dt);
@@ -676,6 +799,12 @@ function updateWorld(dt, frozen) {
         if (e.kind !== 'robot') e.x += clamp(hx - e.x, -1, 1) * dt * (e.kind === 'brute' ? 0.6 : 1.1);
         e.obj.position.set(e.x, 0, e.z);
         const dx = e.x - hx, dz = e.z - hz, r = e.r + 0.5;
+        if (ride && dx * dx + dz * dz < (e.r + ride.m.width * 0.45) ** 2) {
+          // 탈것으로 들이받으면 적은 쓰러지고 장갑만 조금 깎인다
+          hurt(Math.round(e.dmg * 0.6));
+          kill(e);
+          continue;
+        }
         if (dx * dx + dz * dz < r * r) {
           hurt(e.dmg);
           particles.emit(V(e.x, 0.6, e.z), { n: 12, color: '#9a95a6', speed: 4, up: 4, size: 0.14, life: 0.6 });
@@ -707,12 +836,18 @@ function updateWorld(dt, frozen) {
       e.m.flash.update(dt);
       const dx = e.x - hx, dz = e.z - hz;
       if (dx * dx + dz * dz < 0.9) breakObj(e, false);
+    } else if (e.type === 'ride') {
+      e.pk.vehicle.root.rotation.y += dt * 1.3;
+      e.pk.vehicle.update(dt, 0);
+      e.pk.pad.material.opacity = 0.55 + Math.sin(time * 6) * 0.3;
+      if (!ride && !frozen && Math.abs(e.z - hz) < 1.4 && Math.abs(e.x - hx) < 1.6) mount(e);
     } else if (e.type === 'fish') {
       e.obj.rotation.y += dt * 3; e.obj.position.y = 1 + Math.sin(time * 4) * 0.15;
       const dx = e.x - hx, dz = e.z - hz;
       if (dx * dx + dz * dz < 1.2) {
         const heal = Math.round(hpMax * 0.3);
         hp = Math.min(hpMax, hp + heal);
+        if (ride) ride.armor = Math.min(ride.max, ride.armor + Math.round(ride.max * 0.3));
         popup(`체력 +${heal}`, '#7dffa8', V(hx, 2.2, hz), true);
         sfx.heal();
         particles.emit(V(hx, 1, hz), { n: 16, color: '#7dffa8', speed: 3, up: 4, size: 0.1, life: 0.7, grav: 4 });
@@ -805,6 +940,7 @@ function updateCamera(dt) {
     const behind = V(heroX * 0.6, h, heroZ - r);
     const ahead = V(heroX * 0.75, 1.1, heroZ + 6.5);
     if (state === 'boss' || state === 'win') { behind.y += 1.4; behind.z -= 1.4; ahead.z += 3; ahead.y = 2; }
+    if (ride) { behind.y += ride.def.camUp; behind.z -= ride.def.camUp * 0.6; ahead.y += ride.def.camUp * 0.4; }
     if (state === 'intro') {
       const a = introT * introT * (3 - 2 * introT) * Math.PI;
       const rr = lerp(5.2, r, introT), hh = lerp(2.0, h, introT);
@@ -834,13 +970,20 @@ function updateHud() {
   $('hpFill').style.width = `${(hp / hpMax) * 100}%`;
   $('hpText').textContent = `${Math.ceil(hp)} / ${hpMax}`;
   $('prog').style.width = `${clamp(heroZ / len, 0, 1) * 100}%`;
-  const key = `${stats.tier}|${runCoins}|${stats.dmg.toFixed(2)}|${stats.rate.toFixed(2)}|${stats.range}`;
+  $('armorBar').hidden = !ride;
+  if (ride) {
+    $('armorFill').style.width = `${Math.max(0, ride.armor / ride.max) * 100}%`;
+    $('hpText').textContent = `${Math.ceil(hp)} / ${hpMax} · 장갑 ${Math.max(0, Math.ceil(ride.armor))}`;
+  }
+  const key = `${stats.tier}|${runCoins}|${stats.dmg.toFixed(2)}|${stats.rate.toFixed(2)}|${stats.range}|${ride ? ride.def.key : ''}`;
   if (key !== hudCache) {
     hudCache = key;
     $('coinText').textContent = save.coins + runCoins;
     $('wName').textContent = WEAPONS[stats.tier].name;
     $('wPips').innerHTML = WEAPONS.map((_, i) => `<i class="${i <= stats.tier ? 'on' : ''}"></i>`).join('');
     $('wStats').textContent = `공격 ×${stats.dmg.toFixed(2)} · 연사 ×${stats.rate.toFixed(2)} · 사거리 ${stats.range}`;
+    $('wRide').hidden = !ride;
+    if (ride) $('wRide').textContent = `탈것 · ${ride.def.name} · ${ride.def.weapon}`;
   }
   if (boss) $('bossFill').style.width = `${Math.max(0, boss.hp / boss.max) * 100}%`;
 }
@@ -858,6 +1001,9 @@ function renderMenu() {
     b.classList.toggle('on', save.cat === k);
     b.setAttribute('aria-pressed', save.cat === k ? 'true' : 'false');
   }
+  const cur = vehicleFor(save.level), nxt = VEHICLES.find((v) => v.minLv > save.level);
+  $('rideNow').textContent = cur ? `${cur.name} · ${cur.weapon}` : '아직 없어요';
+  $('rideNext').textContent = nxt ? `다음 탈것: ${nxt.name} (STAGE ${nxt.minLv})` : '모든 탈것을 열었어요!';
   const box = $('ups'); box.innerHTML = '';
   for (const u of UPS) {
     const l = save.up[u.key], cost = upCost(l);
@@ -919,11 +1065,15 @@ function showResult(win) {
     $('resBreak').textContent = `주운 코인 ${runCoins} + 클리어 보너스 ${bonus}`;
     $('nextBtn').textContent = '다음 스테이지';
     save.best = Math.max(save.best, save.level); save.level++;
+    const nv = vehicleFor(save.level);
+    $('resUnlock').hidden = !(nv && nv.minLv === save.level);
+    if (nv) $('resUnlock').textContent = `새 탈것 해금! ${nv.name} · ${nv.weapon}`;
   } else {
     $('resTitle').textContent = '쓰러졌어요…'; $('resTitle').className = 'res-title lose';
     $('resSub').textContent = `${Math.round(clamp(heroZ / len, 0, 1) * 100)}% 지점까지 갔어요`;
     $('resBreak').textContent = `주운 코인 ${runCoins}`;
     $('nextBtn').textContent = '다시 도전';
+    $('resUnlock').hidden = true;
   }
   save.coins += earned; persist();
   $('resCoins').textContent = earned;
@@ -983,7 +1133,7 @@ function frame(now) {
 // 자동 플레이 검증용 훅
 window.__rg = {
   step: (dt) => update(dt),
-  get: () => ({ state, heroX, heroZ, hp, hpMax, len, ents, stats, boss, runCoins }),
+  get: () => ({ state, heroX, heroZ, hp, hpMax, len, ents, stats, boss, runCoins, ride }),
   setTarget: (x) => { targetX = clamp(x, -MOVE_W, MOVE_W); },
   start: () => startGame(true),
   save,

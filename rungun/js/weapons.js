@@ -83,6 +83,8 @@ export function shotGeometry(kind) {
   if (kind === 'laser') { return new THREE.BoxGeometry(0.15, 0.15, 1.5); }
   if (kind === 'yarn') return new THREE.IcosahedronGeometry(0.23, 1);
   if (kind === 'leaf') { const g = new THREE.SphereGeometry(0.17, 8, 6); g.scale(1, 0.6, 1.5); return g; }
+  if (kind === 'shell') return new THREE.IcosahedronGeometry(0.3, 1);
+  if (kind === 'missile') { const g = new THREE.CylinderGeometry(0.1, 0.13, 0.6, 10); g.rotateX(Math.PI / 2); return g; }
   const g = new THREE.CylinderGeometry(0.16, 0.16, 0.65, 12); g.rotateX(Math.PI / 2); return g;
 }
-export const SHOT_COLOR = { water: '#7fd3ff', laser: '#ff3b5f', yarn: '#ff7fbf', leaf: '#8df05e', rocket: '#ffb03a' };
+export const SHOT_COLOR = { water: '#7fd3ff', laser: '#ff3b5f', yarn: '#ff7fbf', leaf: '#8df05e', rocket: '#ffb03a', shell: '#ffe066', missile: '#ff6b6b' };

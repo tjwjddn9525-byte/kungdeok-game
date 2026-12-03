@@ -60,6 +60,15 @@
   .pips { display: flex; gap: 3px; }
   .pips i { width: 10px; height: 10px; border-radius: 3px; background: rgba(255, 255, 255, .18); transform: rotate(45deg); }
   .pips i.on { background: var(--gold); box-shadow: 0 0 6px rgba(255, 207, 51, .8); }
+  .armorbar { height: 8px; margin-top: 3px; background: rgba(42, 29, 61, .8); border-radius: 999px; border: 2px solid var(--cream); overflow: hidden; position: relative; }
+  .armorbar > i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(180deg, #bfe6ff, #4aa8ff); border-radius: 999px; transition: width .15s; }
+  .wride { font-size: 13px; color: #8fd0ff; margin-top: 3px; }
+  .rideinfo { display: flex; align-items: center; gap: 10px; background: var(--plum-2); border-radius: 14px; padding: 8px 12px; }
+  .rideinfo .ri-k { font-family: var(--display); font-size: 15px; color: var(--plum); background: #8fd0ff; border-radius: 999px; padding: 2px 10px; flex: none; }
+  .rideinfo .ri-v { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+  .rideinfo b { font-weight: 400; font-size: 15px; }
+  .rideinfo small { font-size: 12px; color: var(--muted); }
+  .res-unlock { font-family: var(--display); font-size: 18px; color: #8fd0ff; background: rgba(143, 208, 255, .12); border-radius: 12px; padding: 8px 10px; }
   .wstats { font-size: 12px; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
 
   .bossbar { position: absolute; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 96px); width: min(84vw, 380px); pointer-events: none; text-align: center; }
@@ -149,6 +158,7 @@
         <img class="portrait" id="portrait" src="assets/kung_2_L.png" alt="">
         <div class="hpwrap">
           <div class="hpbar"><i id="hpFill"></i></div>
+          <div class="armorbar" id="armorBar" hidden><i id="armorFill"></i></div>
           <div class="hptext" id="hpText">100 / 100</div>
         </div>
       </div>
@@ -166,6 +176,7 @@
   <div class="weapon" id="weaponChip" hidden>
     <div class="wtop"><span class="wname" id="wName">물총</span><span class="pips" id="wPips"></span></div>
     <div class="wstats" id="wStats"></div>
+    <div class="wride" id="wRide" hidden></div>
   </div>
 
   <div class="bossbar" id="bossbar" hidden>
@@ -193,6 +204,7 @@
       </div>
       <div class="label">강화</div>
       <div class="ups" id="ups"></div>
+      <div class="rideinfo"><span class="ri-k">탈것</span><span class="ri-v"><b id="rideNow"></b><small id="rideNext"></small></span></div>
       <button class="btn" id="startBtn" type="button" disabled>출발!</button>
     </div>
   </div>
@@ -213,6 +225,7 @@
       <div class="res-sub" id="resSub"></div>
       <div class="res-coins"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#ffcf33" stroke="#b88600" stroke-width="1.5"/><path d="M5 8.5c1.5-2 4.5-2.4 6-.5l1.4-1v3l-1.4-1c-1.5 1.8-4.5 1.5-6-.5z" fill="#b88600"/></svg>+<span id="resCoins">0</span></div>
       <div class="res-break" id="resBreak"></div>
+      <div class="res-unlock" id="resUnlock" hidden></div>
       <button class="btn" id="nextBtn" type="button">다음 스테이지</button>
       <button class="btn alt" id="homeBtn" type="button">강화 · 고양이 바꾸기</button>
     </div>

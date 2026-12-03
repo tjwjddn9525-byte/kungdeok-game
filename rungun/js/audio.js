@@ -54,6 +54,14 @@ export const sfx = {
   heal() { [659, 784, 988].forEach((f, i) => tone(f, 0.12, 'sine', 0.06, 1, i * 0.07)); },
   throwDust() { tone(180, 0.35, 'sawtooth', 0.04, 2.2); },
   win() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, 0.18, 'square', 0.06, 1, i * 0.11)); },
+  ride(kind) {
+    if (!gate('ride', 70)) return;
+    if (kind === 'yarn') tone(380, 0.05, 'square', 0.018, 0.7);
+    else if (kind === 'shell') { noise(0.3, 0.12, 700); tone(90, 0.25, 'sine', 0.09, 0.5); }
+    else if (kind === 'missile') { noise(0.16, 0.05, 2600); tone(480, 0.14, 'sawtooth', 0.018, 1.8); }
+    else tone(1800, 0.06, 'sawtooth', 0.014, 0.5);
+  },
+  pop() { if (gate('pop', 60)) { noise(0.22, 0.07, 1100); tone(110, 0.18, 'sine', 0.05, 0.5); } },
   lose() { [392, 330, 262, 196].forEach((f, i) => tone(f, 0.25, 'triangle', 0.07, 1, i * 0.16)); },
 };
 
