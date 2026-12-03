@@ -14,6 +14,7 @@ const RUN_SPEED = 8;
 // 지금은 3D 모델이 있는 쿵만 플레이 (노덕 모델이 생기면 'nodeok'을 다시 넣는다)
 const PLAYABLE = ['kung'];
 const HERO_SCALE = 1.4;
+const HIT_R = 0.4; // 총알이 맞는 판정 반경
 const $ = (id) => document.getElementById(id);
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const clamp = THREE.MathUtils.clamp, lerp = THREE.MathUtils.lerp;
@@ -384,6 +385,24 @@ function toast(a, b) {
 const tmp = V(), tmp2 = V();
 function heroPos() { return tmp.set(heroX, 0, heroZ); }
 
+// 자동 조준: 쿵 앞 줄에 있는 가장 가까운 목표 쪽으로 쏜다.
+// 목표가 없으면 총구(몸 오른쪽)에서 쿵 정면 줄로 모이게 쏜다.
+const AIM_LANE = 1.6, AIM_MAX = 0.4;
+function aimAngle(m) {
+  let best = null, bestZ = Infinity;
+  for (const e of ents) {
+    if (e.dead || !(e.type === 'enemy' || e.type === 'crate' || e.type === 'barrel' || e.type === 'wall')) continue;
+    const dz = e.z - heroZ;
+    if (dz < 0.5 || dz > stats.range || dz >= bestZ) continue;
+    const tx = e.type === 'wall' ? clamp(heroX, e.x0 + 0.3, e.x1 - 0.3) : e.x;
+    if (Math.abs(tx - heroX) > (e.type === 'wall' ? 0.01 : AIM_LANE)) continue;
+    best = tx; bestZ = dz;
+  }
+  if (state === 'boss' && boss && boss.hp > 0) { best = boss.x; bestZ = boss.z - heroZ; }
+  if (best === null) return Math.atan2(heroX - m.x, 7);
+  return clamp(Math.atan2(best - m.x, Math.max(1, heroZ + bestZ - m.z)), -AIM_MAX, AIM_MAX);
+}
+
 function fire(dt) {
   const w = WEAPONS[stats.tier];
   const rate = w.rate * stats.rate * catRateMul();
@@ -394,8 +413,9 @@ function fire(dt) {
   if (fireT < -0.2) fireT = 0;
   const m = hero.muzzle(V());
   const dmg = w.dmg * stats.dmg * catDmgMul();
+  const aim = aimAngle(m);
   for (let i = 0; i < w.pellets; i++) {
-    const a = (w.pellets > 1 ? (i / (w.pellets - 1) - 0.5) * w.spread : 0) + (Math.random() - 0.5) * w.jitter * 2;
+    const a = aim + (w.pellets > 1 ? (i / (w.pellets - 1) - 0.5) * w.spread : 0) + (Math.random() - 0.5) * w.jitter * 2;
     const dir = V(Math.sin(a), 0, Math.cos(a));
     shotPools[w.shot].add({
       p: m.clone(), v: dir.multiplyScalar(w.speed), dmg, life: stats.range / w.speed, kind: w.shot, splash: w.splash,
@@ -528,10 +548,10 @@ function updateShots(dt) {
         if (e.dead) continue;
         if (e.type === 'enemy') {
           if (!e.active && e.z - heroZ > stats.range + 2) continue;
-          const dx = b.p.x - e.x, dz = b.p.z - e.z, r = e.r + 0.12;
+          const dx = b.p.x - e.x, dz = b.p.z - e.z, r = e.r + HIT_R;
           if (dx * dx + dz * dz < r * r) { hit = e; break; }
         } else if (e.type === 'crate' || e.type === 'wall' || e.type === 'barrel') {
-          if (Math.abs(b.p.x - e.x) < e.hw && b.p.z > e.z - e.hd - 0.3 && z0 < e.z + e.hd) { hit = e; break; }
+          if (Math.abs(b.p.x - e.x) < e.hw + HIT_R * 0.7 && b.p.z > e.z - e.hd - 0.3 && z0 < e.z + e.hd) { hit = e; break; }
         } else if (e.type === 'gates' && !e.done) {
           if (z0 <= e.z && b.p.z >= e.z) {
             const s = b.p.x < 0 ? 0 : 1, side = e.sides[s];
@@ -540,7 +560,7 @@ function updateShots(dt) {
         }
       }
       if (!hit && state === 'boss' && boss.hp > 0) {
-        if (Math.abs(b.p.x - boss.x) < boss.model.width * 0.62 + 0.2 && b.p.z > boss.z - 1.5) hit = { type: 'boss' };
+        if (Math.abs(b.p.x - boss.x) < boss.model.width * 0.62 + HIT_R && b.p.z > boss.z - 1.5) hit = { type: 'boss' };
       }
       if (hit) {
         if (b.splash) explode(b.p.clone(), b.splash, b.dmg * 0.6, false);

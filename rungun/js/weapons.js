@@ -79,10 +79,10 @@ export function buildWeapon(tier) {
 
 // 발사체 모양 (InstancedMesh로 그린다)
 export function shotGeometry(kind) {
-  if (kind === 'water') { const g = new THREE.SphereGeometry(0.14, 10, 8); g.scale(1, 1, 1.8); return g; }
-  if (kind === 'laser') { return new THREE.BoxGeometry(0.09, 0.09, 1.2); }
-  if (kind === 'yarn') return new THREE.IcosahedronGeometry(0.15, 1);
-  if (kind === 'leaf') { const g = new THREE.SphereGeometry(0.11, 8, 6); g.scale(1, 0.55, 1.5); return g; }
-  const g = new THREE.CylinderGeometry(0.11, 0.11, 0.5, 10); g.rotateX(Math.PI / 2); return g;
+  if (kind === 'water') { const g = new THREE.SphereGeometry(0.22, 12, 8); g.scale(1, 1, 1.7); return g; }
+  if (kind === 'laser') { return new THREE.BoxGeometry(0.15, 0.15, 1.5); }
+  if (kind === 'yarn') return new THREE.IcosahedronGeometry(0.23, 1);
+  if (kind === 'leaf') { const g = new THREE.SphereGeometry(0.17, 8, 6); g.scale(1, 0.6, 1.5); return g; }
+  const g = new THREE.CylinderGeometry(0.16, 0.16, 0.65, 12); g.rotateX(Math.PI / 2); return g;
 }
 export const SHOT_COLOR = { water: '#7fd3ff', laser: '#ff3b5f', yarn: '#ff7fbf', leaf: '#8df05e', rocket: '#ffb03a' };
