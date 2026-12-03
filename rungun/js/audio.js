@@ -56,3 +56,47 @@ export const sfx = {
   win() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, 0.18, 'square', 0.06, 1, i * 0.11)); },
   lose() { [392, 330, 262, 196].forEach((f, i) => tone(f, 0.25, 'triangle', 0.07, 1, i * 0.16)); },
 };
+
+// ---------- 배경 음악 (즉석 합성 칩튠 루프) ----------
+// 일반: 밝은 장조 진행, 보스: 빠른 단조 진행
+const SONGS = {
+  run: { bpm: 132, chords: [[48, 52, 55], [45, 48, 52], [41, 45, 48], [43, 47, 50]], lead: [0, 2, 1, 2, 0, 2, 1, 3] },
+  boss: { bpm: 152, chords: [[45, 48, 52], [41, 45, 48], [43, 46, 50], [40, 44, 47]], lead: [0, 1, 2, 1, 0, 2, 1, 2] },
+};
+const midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
+let musicTimer = null, musicGain = null, song = null, step = 0, nextT = 0;
+function note(freq, t, dur, type, vol) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(musicGain); o.start(t); o.stop(t + dur + 0.02);
+}
+function schedule() {
+  if (!ctx || !song) return;
+  const s16 = 60 / song.bpm / 4;
+  while (nextT < ctx.currentTime + 0.25) {
+    const bar = Math.floor(step / 16) % song.chords.length, i = step % 16, ch = song.chords[bar];
+    if (i % 4 === 0) note(midi(ch[0] - 12), nextT, s16 * 3.5, 'triangle', 0.16);              // 베이스
+    if (i % 4 === 2) note(midi(ch[0]), nextT, s16 * 1.5, 'triangle', 0.08);
+    if (i % 2 === 0) note(midi(ch[song.lead[(i / 2) % 8] % 3] + 12 + (song.lead[(i / 2) % 8] === 3 ? 12 : 0)), nextT, s16 * 1.6, 'square', 0.035); // 멜로디
+    if (i % 4 === 0 || (song === SONGS.boss && i % 2 === 0)) { // 북소리
+      const n = ctx.createBufferSource(); n.buffer = noiseBuf;
+      const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = i % 8 === 4 ? 1500 : 6000;
+      const g = ctx.createGain(); g.gain.setValueAtTime(i % 8 === 4 ? 0.07 : 0.025, nextT); g.gain.exponentialRampToValueAtTime(0.0001, nextT + 0.08);
+      n.connect(f); f.connect(g); g.connect(musicGain); n.start(nextT); n.stop(nextT + 0.1);
+    }
+    step++; nextT += s16;
+  }
+}
+export const music = {
+  play(name) {
+    if (!ctx) return;
+    if (!musicGain) { musicGain = ctx.createGain(); musicGain.connect(master); }
+    musicGain.gain.value = audio.muted ? 0 : 0.6;
+    if (song === SONGS[name] && musicTimer) return;
+    song = SONGS[name]; step = 0; nextT = ctx.currentTime + 0.05;
+    if (!musicTimer) musicTimer = setInterval(schedule, 90);
+  },
+  stop() { if (musicTimer) { clearInterval(musicTimer); musicTimer = null; } song = null; },
+  setMuted(m) { if (musicGain) musicGain.gain.value = m ? 0 : 0.6; },
+};

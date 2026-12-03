@@ -398,3 +398,50 @@ export function createCloud(rnd) {
   }
   return g;
 }
+
+// ---------- AI로 만든 3D 보스 (assets/models/boss.gltf.json) ----------
+// 팔다리가 없어서 뼈대 없이 통째로 움직인다: 통통 튀기, 흔들기, 맞으면 번쩍, 던질 때 뒤로 젖혔다 숙이기
+export function createBossGlb(gltf, { height = 4.4, yaw = 0 } = {}) {
+  const src = gltf.scene.clone(true);
+  src.rotation.y = yaw;
+  const holder = new THREE.Group(); holder.add(src);
+  holder.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(holder);
+  const size = box.getSize(new THREE.Vector3());
+  const s = height / size.y;
+  src.scale.multiplyScalar(s);
+  holder.updateMatrixWorld(true);
+  box.setFromObject(holder);
+  src.position.x -= (box.min.x + box.max.x) / 2; src.position.z -= (box.min.z + box.max.z) / 2; src.position.y -= box.min.y;
+  const mats = [];
+  const meshes = [];
+  src.traverse((o) => { if (o.isMesh) meshes.push(o); });
+  meshes.forEach((o) => {
+    const m = new THREE.MeshToonMaterial({ color: 0xffffff, map: o.material.map || null, emissive: 0x000000 });
+    if (!o.material.map && o.material.color) m.color.copy(o.material.color);
+    o.material = m; mats.push(m);
+    o.castShadow = true;
+    const ol = new THREE.Mesh(o.geometry, new THREE.MeshBasicMaterial({ color: 0x2b1d1a, side: THREE.BackSide }));
+    ol.material.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed += normal * 0.012;'); };
+    o.add(ol);
+  });
+  const fl = flasher(mats, 0.35);
+  const root = new THREE.Group();
+  const rig = new THREE.Group(); root.add(rig); rig.add(holder);
+  root.rotation.y = Math.PI;
+  let t = 0, lunge = 0;
+  return {
+    root, flash: fl, width: Math.min(4, (box.max.x - box.min.x) * 0.9),
+    attack() { lunge = 1; },
+    update(dt) {
+      t += dt; fl.update(dt);
+      lunge = Math.max(0, lunge - dt * 2.2);
+      const l = Math.sin(lunge * Math.PI); // 0 → 1 → 0
+      rig.position.y = Math.abs(Math.sin(t * 2.2)) * 0.12;
+      rig.rotation.z = Math.sin(t * 1.3) * 0.04;
+      rig.rotation.x = (lunge > 0.5 ? -l : l) * 0.25;
+      const sq = 1 + Math.sin(t * 4.4) * 0.02;
+      rig.scale.set(1 / sq, sq, 1 / sq);
+    },
+  };
+}

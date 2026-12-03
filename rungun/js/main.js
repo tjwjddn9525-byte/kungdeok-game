@@ -4,9 +4,9 @@ import { FOG } from './toon.js';
 import { createCat, CATS } from './cat.js';
 import { loadGlbCat, buildGlbCat } from './glbcat.js';
 import { WEAPONS, buildWeapon, shotGeometry, SHOT_COLOR } from './weapons.js';
-import { createMouse, createRobot, createBoss, createGateHalf, createCrate, createWall, createBarrel, createFish, createCoin, buildWorld, createCloud } from './models.js';
+import { createMouse, createRobot, createBoss, createBossGlb, createGateHalf, createCrate, createWall, createBarrel, createFish, createCoin, buildWorld, createCloud } from './models.js';
 import { InstPool, Particles, createMuzzleFlash, Rings } from './fx.js';
-import { initAudio, sfx, audio } from './audio.js';
+import { initAudio, sfx, audio, music } from './audio.js';
 
 const RW = 4;           // 도로 반폭
 const MOVE_W = 3.4;     // 주인공이 움직일 수 있는 폭
@@ -288,7 +288,7 @@ function spawnLevel() {
       }
     }
   }
-  const bm = createBoss();
+  const bm = GLB.boss ? createBossGlb(GLB.boss, GLB_OPTS.boss) : createBoss();
   bm.root.scale.setScalar(1.25);
   boss = { model: bm, x: 0, z: len + 20, hp: lv.bossHp, max: lv.bossHp, dmg: 16 + save.level * 2 };
   bm.root.position.set(0, 0, boss.z);
@@ -302,6 +302,7 @@ const GLB = {};
 const GLB_OPTS = {
   kung: { height: 1.85, yaw: 0, rig: { cx: -0.12, cz: 0.27, hipY: 0.38, armY: 0.95, armHalf: 0.4, neckY: 1.08, tailDir: [0.72, -0.70], tailT: 0.55, legX: 0.17 } },
   nodeok: { height: 1.85, yaw: 0 },
+  boss: { height: 4.4, yaw: -Math.PI / 2 },
 };
 function makeCat(kind) { return GLB[kind] ? buildGlbCat(GLB[kind], kind, GLB_OPTS[kind]) : createCat(kind); }
 function setHero(kind) {
@@ -375,6 +376,32 @@ function popup(text, color, world, big) {
   $('pops').appendChild(d);
   setTimeout(() => d.remove(), 1100);
 }
+// ---------- 손맛: 진동, 데미지 숫자, 잠깐 멈춤 ----------
+const buzz = (p) => { try { navigator.vibrate?.(p); } catch (e) { /* 진동 안 되는 기기 */ } };
+let hitStop = 0;
+const freeze = (t) => { hitStop = Math.max(hitStop, t); };
+// 같은 대상에 맞은 데미지를 잠깐 모아서 한 번에 띄운다 (숫자가 너무 많아지지 않게)
+const dmgAcc = new Map();
+function addDmg(key, d, pos) {
+  const a = dmgAcc.get(key);
+  if (a) { a.sum += d; a.pos.copy(pos); } else dmgAcc.set(key, { sum: d, pos: pos.clone(), t: 0.14 });
+}
+function flushDmg(dt) {
+  for (const [k, a] of dmgAcc) {
+    if ((a.t -= dt) > 0) continue;
+    const n = Math.round(a.sum);
+    if (n > 0 && $('pops').childElementCount < 40) {
+      const s = screenPos(a.pos);
+      const d = document.createElement('div');
+      d.className = 'pop dmg' + (n >= 100 ? ' crit' : '');
+      d.textContent = n;
+      d.style.left = `${s.x + (Math.random() - 0.5) * 24}px`; d.style.top = `${s.y}px`;
+      $('pops').appendChild(d);
+      setTimeout(() => d.remove(), 800);
+    }
+    dmgAcc.delete(k);
+  }
+}
 let toastT = 0;
 function toast(a, b) {
   $('toast1').textContent = a; $('toast2').textContent = b || '';
@@ -446,6 +473,7 @@ function damage(e, d, at) {
   }
   e.hp -= d;
   if (e.m && e.m.flash) e.m.flash.hit();
+  if (e.type !== 'boss') addDmg(e, d, V(e.x, e.type === 'enemy' ? 1.9 * (e.kind === 'brute' ? 1.5 : 1) : 2.2, e.z));
   if (e.type === 'enemy') {
     e.m.bar.set(Math.max(0, e.hp / e.max));
     sfx.hit();
@@ -466,6 +494,7 @@ function kill(e) {
   particles.emit(p, { n: 14, color: e.kind === 'robot' ? '#8f6be0' : '#9a95a6', speed: 5, up: 4, size: 0.14, life: 0.7 });
   particles.emit(p, { n: 6, color: '#ffffff', speed: 3, up: 3, size: 0.1, life: 0.5 });
   sfx.kill();
+  if (e.kind === 'brute') { freeze(0.09); buzz(30); shake = Math.max(shake, 0.35); }
   const n = e.kind === 'brute' ? 4 : 1;
   for (let i = 0; i < n; i++) dropCoin(V(e.x + (Math.random() - 0.5), 0.8, e.z));
   removeEnt(e);
@@ -477,7 +506,7 @@ function dropCoin(p) {
 function removeEnt(e) { e.dead = true; scene.remove(e.obj); }
 
 function explode(p, radius, dmg, hurtHero = true) {
-  sfx.boom(); shake = Math.max(shake, 0.6);
+  sfx.boom(); shake = Math.max(shake, 0.6); buzz(40);
   particles.emit(p, { n: 26, color: '#ffb03a', speed: 7, up: 6, size: 0.22, life: 0.6 });
   particles.emit(p, { n: 16, color: '#ff5a3a', speed: 5, up: 5, size: 0.18, life: 0.5 });
   particles.emit(p, { n: 10, color: '#5e5650', speed: 3, up: 4, size: 0.3, life: 0.9, grav: -1, drag: 2 });
@@ -499,7 +528,7 @@ function breakObj(e, byShot) {
   const p = V(e.x, 0.8, e.z);
   if (e.type === 'crate') {
     particles.emit(p, { n: 22, color: '#c98b4a', speed: 6, up: 6, size: 0.2, life: 0.8, grav: 14 });
-    sfx.boom();
+    sfx.boom(); freeze(0.1); buzz(35);
     if (byShot) upgradeWeapon(); else hurt(15);
   } else if (e.type === 'wall') {
     for (let i = 0; i < 4; i++) particles.emit(V(e.x0 + Math.random() * (e.x1 - e.x0), 0.8, e.z), { n: 8, color: i % 2 ? '#8b93a7' : '#ffcc2e', speed: 6, up: 6, size: 0.24, life: 0.8, grav: 14 });
@@ -523,13 +552,13 @@ function upgradeWeapon() {
 function hurt(d) {
   if (invuln > 0 || state === 'dead' || state === 'win') return;
   hp -= d; invuln = 0.35; shake = Math.max(shake, 0.5);
-  hero.hit(); sfx.hurt();
+  hero.hit(); sfx.hurt(); buzz(90); freeze(0.06);
   popup(`-${d}`, '#ff5a6e', V(heroX, 2, heroZ));
   $('vignette').classList.remove('hit'); void $('vignette').offsetWidth; $('vignette').classList.add('hit');
   if (hp <= 0) { hp = 0; die(); }
 }
 function die() {
-  state = 'dead'; stateT = 0; hero.mode = 'dead'; sfx.lose();
+  state = 'dead'; stateT = 0; hero.mode = 'dead'; music.stop(); sfx.lose(); buzz([120, 60, 200]);
 }
 
 // 발사체 이동과 충돌
@@ -564,7 +593,7 @@ function updateShots(dt) {
       }
       if (hit) {
         if (b.splash) explode(b.p.clone(), b.splash, b.dmg * 0.6, false);
-        if (hit.type === 'boss') { boss.hp -= b.dmg; damage(hit, 0, b.p); }
+        if (hit.type === 'boss') { boss.hp -= b.dmg; addDmg(boss, b.dmg, V(boss.x, 4.5, boss.z - 1.5)); damage(hit, 0, b.p); }
         else damage(hit, b.dmg, b.p.clone());
         particles.emit(b.p.clone(), { n: 2, color: SHOT_COLOR[b.kind], speed: 2.5, up: 2, size: 0.08, life: 0.25 });
         it[i] = it[it.length - 1]; it.pop();
@@ -610,7 +639,7 @@ function update(dt) {
     fire(dt);
     updateWorld(dt);
     if (state === 'play' && heroZ >= len) {
-      state = 'boss'; stateT = 0; hero.mode = 'idle';
+      state = 'boss'; stateT = 0; hero.mode = 'idle'; music.play('boss');
       $('bossbar').hidden = false;
       toast('청소기 대마왕!', '먼지 덩어리를 피하면서 쏘세요');
     }
@@ -723,6 +752,7 @@ function updateBoss(dt) {
       dusts.push({ mesh, mark, from: V(boss.x - 1.6, 3.6, boss.z - 1.2), to: V(tx, 0, heroZ), t: -i * 0.12 });
     }
     sfx.throwDust();
+    boss.model.attack?.();
   }
   for (let i = dusts.length - 1; i >= 0; i--) {
     const d = dusts[i];
@@ -742,7 +772,7 @@ function updateBoss(dt) {
     }
   }
   if (boss.hp <= 0 && state === 'boss') {
-    state = 'win'; stateT = 0; hero.mode = 'win'; sfx.win();
+    state = 'win'; stateT = 0; hero.mode = 'win'; music.stop(); sfx.win(); freeze(0.25); buzz([60, 40, 60, 40, 220]);
     for (let i = 0; i < 4; i++) setTimeout(() => explode(V(boss.x + (Math.random() - 0.5) * 3, 1 + Math.random() * 3, boss.z), 0, 0, false), i * 180);
     setTimeout(() => { if (boss) { boss.model.root.visible = false; particles.emit(V(boss.x, 2, boss.z), { n: 60, color: '#7b3fd1', speed: 9, up: 9, size: 0.3, life: 1.1 }); } }, 700);
     for (let i = 0; i < 12; i++) dropCoin(V(boss.x + (Math.random() - 0.5) * 3, 2, boss.z - 2));
@@ -850,7 +880,7 @@ function pickCat(k) {
   renderMenu();
 }
 function showMenu() {
-  state = 'menu';
+  state = 'menu'; music.stop();
   setupMenuScene();
   $('menu').hidden = false; $('result').hidden = true; showHud(false); $('bossbar').hidden = true;
   renderMenu();
@@ -874,6 +904,8 @@ function startGame(fromMenu) {
   $('hudStage').textContent = `STAGE ${save.level}`;
   hudCache = '';
   state = fromMenu ? 'intro' : 'intro'; introT = fromMenu ? 0 : 0.35; stateT = 0;
+  dmgAcc.clear();
+  music.play('run');
 }
 function showResult(win) {
   state = 'result';
@@ -905,6 +937,7 @@ $('nextBtn').addEventListener('click', () => startGame(false));
 $('homeBtn').addEventListener('click', () => showMenu());
 $('muteBtn').addEventListener('click', () => {
   audio.muted = !audio.muted;
+  music.setMuted(audio.muted);
   $('muteBtn').classList.toggle('off', audio.muted);
   $('muteBtn').setAttribute('aria-label', audio.muted ? '소리 켜기' : '소리 끄기');
 });
@@ -913,8 +946,10 @@ document.addEventListener('visibilitychange', () => { last = performance.now(); 
 // ---------- 루프 ----------
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  let dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (hitStop > 0) { hitStop -= dt; dt *= 0.12; }
   update(dt);
+  flushDmg(dt);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
@@ -928,7 +963,7 @@ window.__rg = {
   save,
 };
 
-await Promise.all(PLAYABLE.map((k) => loadGlbCat(`assets/models/${k}.gltf.json`).then((g) => { GLB[k] = g; }).catch(() => {})));
+await Promise.all([...PLAYABLE, 'boss'].map((k) => loadGlbCat(`assets/models/${k}.gltf.json`).then((g) => { GLB[k] = g; }).catch(() => {})));
 showMenu();
 // 글꼴이 늦게 오면 3D 글자를 다시 그린다
 Promise.all([document.fonts?.load('80px "Black Han Sans"'), document.fonts?.load('40px "Jua"')]).catch(() => {}).then(() => {

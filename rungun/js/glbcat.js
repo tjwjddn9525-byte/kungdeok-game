@@ -185,8 +185,8 @@ export function buildGlbCat(gltf, kind, opts = {}) {
 
   // 무기 거치점: 가슴 뼈에 붙여 몸 오른쪽 앞에
   const gunAnchor = new THREE.Group();
-  gunAnchor.position.set(-torsoHalf * 1.45, 0.02, 0.4);
-  gunAnchor.scale.setScalar(1.25);
+  gunAnchor.position.set(-torsoHalf * 1.6, 0.14, 0.38);
+  gunAnchor.scale.setScalar(1.7);
   chest.add(gunAnchor);
 
   const rest = new Map(bones.map((b) => [b, b.quaternion.clone()]));
