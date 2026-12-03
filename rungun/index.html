@@ -68,6 +68,16 @@
   .rideinfo .ri-v { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
   .rideinfo b { font-weight: 400; font-size: 15px; }
   .rideinfo small { font-size: 12px; color: var(--muted); }
+  .score { justify-self: center; display: flex; align-items: baseline; gap: 3px; font-family: var(--display); color: #fff; text-shadow: 0 3px 0 var(--plum), 0 0 10px rgba(42, 29, 61, .4); margin-top: -2px; }
+  .score b { font-weight: 400; font-size: 34px; line-height: 1; font-variant-numeric: tabular-nums; }
+  .score small { font-size: 16px; }
+  .bosstag { font-family: var(--display); font-size: 12px; color: #fff; background: #7b3fd1; border-radius: 6px; padding: 1px 6px; box-shadow: 0 2px 0 var(--plum); }
+  .up-head { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
+  .res-score { display: flex; justify-content: center; align-items: baseline; gap: 4px; font-family: var(--display); color: var(--gold); text-shadow: 0 4px 0 var(--coral-dk); }
+  .res-score b { font-weight: 400; font-size: 52px; line-height: 1; font-variant-numeric: tabular-nums; }
+  .res-score small { font-size: 22px; }
+  .res-best { font-size: 15px; color: var(--muted); }
+  .res-best.new { color: var(--mint); font-family: var(--display); font-size: 18px; }
   .res-unlock { font-family: var(--display); font-size: 18px; color: #8fd0ff; background: rgba(143, 208, 255, .12); border-radius: 12px; padding: 8px 10px; }
   .wstats { font-size: 12px; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
 
@@ -101,7 +111,7 @@
   .logo { text-align: center; margin: 0; }
   .logo .k { display: inline-block; font-family: var(--display); font-weight: 400; font-size: clamp(46px, 15vw, 72px); line-height: .95; color: var(--gold); transform: rotate(-3deg); text-shadow: 0 4px 0 var(--coral), 0 8px 0 var(--plum), 0 14px 18px rgba(42, 29, 61, .35); -webkit-text-stroke: 2px var(--plum); paint-order: stroke fill; letter-spacing: 1px; }
   .logo .sub { display: inline-block; margin-top: 12px; font-size: 15px; background: var(--plum); padding: 5px 14px; border-radius: 999px; box-shadow: 0 3px 0 rgba(42, 29, 61, .4); }
-  .sheet { width: min(100%, 420px); margin: 0 auto; background: var(--plum); border-radius: 26px; padding: 14px 14px 14px; box-shadow: 0 8px 0 #160f22, 0 24px 48px rgba(22, 15, 34, .35); display: flex; flex-direction: column; gap: 10px; }
+  .sheet { box-sizing: border-box; width: min(100%, 420px); margin: 0 auto; background: var(--plum); border-radius: 26px; padding: 14px 14px 14px; box-shadow: 0 8px 0 #160f22, 0 24px 48px rgba(22, 15, 34, .35); display: flex; flex-direction: column; gap: 10px; }
   .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .sheet-head .stage { font-size: 20px; }
   .coins { display: flex; align-items: center; gap: 6px; color: var(--gold); font-family: var(--display); font-size: 20px; font-variant-numeric: tabular-nums; }
@@ -166,10 +176,11 @@
       <button class="icon-btn" id="pauseBtn" type="button" aria-label="일시정지"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.5" fill="#fff6e6"/><rect x="14" y="5" width="4" height="14" rx="1.5" fill="#fff6e6"/></svg></button>
       <button class="icon-btn" id="muteBtn" type="button" aria-label="소리 끄기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="#fff6e6"/><path class="w" d="M16 8c1.5 1.2 1.5 6.8 0 8M18.5 5.5c3 2.5 3 10.5 0 13" stroke="#fff6e6" stroke-width="2" fill="none" stroke-linecap="round"/><path class="x" d="M16 9l5 6M21 9l-5 6" stroke="#ff5a6e" stroke-width="2.4" stroke-linecap="round"/></svg></button>
     </div>
+    <div class="score" aria-live="off"><b id="hudScore">0</b><small>점</small></div>
     <div class="track">
-      <span class="stage" id="hudStage">STAGE 1</span>
+      <span class="stage" id="hudStage">구간 1</span>
       <div class="prog"><i id="prog"></i></div>
-      <svg class="flag" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 2v15" stroke="#fff6e6" stroke-width="2" stroke-linecap="round"/><path d="M4 2h11l-3 4 3 4H4z" fill="#ff5a6e"/></svg>
+      <span class="bosstag">BOSS</span>
     </div>
   </div>
 
@@ -191,10 +202,10 @@
   </div>
 
   <div class="screen" id="menu">
-    <h1 class="logo"><span class="k">쿵덕 런앤건</span><br><span class="sub">무기를 키워서 청소기 대마왕을 물리쳐요</span></h1>
+    <h1 class="logo"><span class="k">쿵덕 런앤건</span><br><span class="sub">끝없이 달리며 점수를 올려요</span></h1>
     <div class="sheet">
       <div class="sheet-head">
-        <span class="stage" id="menuStage">STAGE 1</span>
+        <span class="stage" id="menuStage">최고 0점</span>
         <span class="coins"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#ffcf33" stroke="#b88600" stroke-width="1.5"/><path d="M5 8.5c1.5-2 4.5-2.4 6-.5l1.4-1v3l-1.4-1c-1.5 1.8-4.5 1.5-6-.5z" fill="#b88600"/></svg><span id="menuCoins">0</span></span>
       </div>
       <div class="label" id="pickLabel">고양이 고르기</div>
@@ -202,9 +213,8 @@
         <button class="pick" id="pick-kung" type="button" aria-pressed="true"><img src="assets/kung_2_L.png" alt=""><span class="pn">쿵<small>은빛 연사왕</small></span><span class="pp">연사 속도 +35%</span></button>
         <button class="pick" id="pick-nodeok" type="button" aria-pressed="false"><img src="assets/nodeok_2_L.png" alt=""><span class="pn">노덕<small>묵직한 한 방</small></span><span class="pp">공격력 +30%<br>체력 +20%</span></button>
       </div>
-      <div class="label">강화</div>
-      <div class="ups" id="ups"></div>
-      <div class="rideinfo"><span class="ri-k">탈것</span><span class="ri-v"><b id="rideNow"></b><small id="rideNext"></small></span></div>
+      <div class="rideinfo"><span class="ri-k">탈것</span><span class="ri-v"><b>보스를 쓰러뜨릴수록 더 센 탈것</b><small>골판지 카트 → 청소기 탱크(구간 2) → 참치캔 메카(구간 4) → 냥냥 UFO(구간 6)</small></span></div>
+      <div class="rideinfo"><span class="ri-k">강화</span><span class="ri-v"><b>달리다가 일시정지를 누르면 강화</b><small>코인으로 공격력 · 연사 · 체력을 올려요</small></span></div>
       <button class="btn" id="startBtn" type="button" disabled>출발!</button>
     </div>
   </div>
@@ -213,6 +223,8 @@
     <div class="sheet">
       <h2 class="res-title pause-title">일시정지</h2>
       <div class="res-sub" id="pauseSub"></div>
+      <div class="up-head"><span class="label">강화</span><span class="coins"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#ffcf33" stroke="#b88600" stroke-width="1.5"/><path d="M5 8.5c1.5-2 4.5-2.4 6-.5l1.4-1v3l-1.4-1c-1.5 1.8-4.5 1.5-6-.5z" fill="#b88600"/></svg><span id="pauseCoins">0</span></span></div>
+      <div class="ups" id="ups"></div>
       <button class="btn" id="resumeBtn" type="button">계속하기</button>
       <button class="btn alt" id="restartBtn" type="button">처음부터 다시</button>
       <button class="btn alt" id="quitBtn" type="button">메뉴로 나가기</button>
@@ -222,12 +234,13 @@
   <div class="screen result" id="result" hidden>
     <div class="sheet">
       <h2 class="res-title" id="resTitle">STAGE CLEAR!</h2>
+      <div class="res-score"><b id="resScore">0</b><small>점</small></div>
+      <div class="res-best" id="resBest"></div>
       <div class="res-sub" id="resSub"></div>
       <div class="res-coins"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#ffcf33" stroke="#b88600" stroke-width="1.5"/><path d="M5 8.5c1.5-2 4.5-2.4 6-.5l1.4-1v3l-1.4-1c-1.5 1.8-4.5 1.5-6-.5z" fill="#b88600"/></svg>+<span id="resCoins">0</span></div>
       <div class="res-break" id="resBreak"></div>
-      <div class="res-unlock" id="resUnlock" hidden></div>
       <button class="btn" id="nextBtn" type="button">다음 스테이지</button>
-      <button class="btn alt" id="homeBtn" type="button">강화 · 고양이 바꾸기</button>
+      <button class="btn alt" id="homeBtn" type="button">메뉴로</button>
     </div>
   </div>
 

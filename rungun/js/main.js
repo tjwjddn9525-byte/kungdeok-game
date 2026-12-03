@@ -4,7 +4,7 @@ import { FOG } from './toon.js';
 import { createCat, CATS } from './cat.js';
 import { loadGlbCat, buildGlbCat } from './glbcat.js';
 import { WEAPONS, buildWeapon, shotGeometry, SHOT_COLOR } from './weapons.js';
-import { createMouse, createRobot, createBoss, createBossGlb, createGateHalf, createCrate, createWall, createBarrel, createFish, createCoin, buildWorld, createCloud } from './models.js';
+import { createMouse, createRobot, createBoss, createBossGlb, createGateHalf, createCrate, createWall, createBarrel, createFish, createCoin, buildWorld, createCloud, WORLD_TAIL } from './models.js';
 import { InstPool, Particles, createMuzzleFlash, Rings } from './fx.js';
 import { initAudio, sfx, audio, music } from './audio.js';
 import { VEHICLES, vehicleFor, createVehiclePickup } from './vehicles.js';
@@ -72,7 +72,7 @@ resize();
 
 // ---------- 저장 ----------
 const SAVE_KEY = 'kungdeok_rungun_v1';
-const save = { level: 1, coins: 0, cat: 'kung', up: { dmg: 0, rate: 0, hp: 0 }, best: 0 };
+const save = { coins: 0, cat: 'kung', up: { dmg: 0, rate: 0, hp: 0 }, bestScore: 0 };
 try {
   const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
   if (s && s.up) Object.assign(save, s, { up: Object.assign(save.up, s.up) });
@@ -114,9 +114,13 @@ function mulberry(a) {
 
 // ---------- 상태 ----------
 let state = 'menu';      // menu | intro | play | boss | win | dead | result
-let menuCats = {}, hero = null, world = null, boss = null;
+let menuCats = {}, hero = null, worlds = [], boss = null;
 let ents = [], dusts = [], coins = [];
 let heroX = 0, targetX = 0, heroZ = 0, speed = 0, len = 300;
+// 끝없이 달리기: 구간(phase)마다 길을 새로 붙이고, 구간 끝에서 보스가 나온다
+let phase = 1, segZ0 = 0, runSeed = 1, bonusScore = 0, bossKills = 0;
+let exp = null; // 적 체력을 정할 때 쓰는 '예상 화력' (구간을 넘어도 이어진다)
+const score = () => Math.floor(heroZ) + bonusScore;
 let hp = 100, hpMax = 100, invuln = 0, shake = 0, fireT = 0, muzzleT = 0;
 let runCoins = 0, stateT = 0, introT = 0, time = 0, bossAtk = 2;
 let ride = null; // 타고 있는 탈것 { def, m, armor, max, fireT }
@@ -140,18 +144,17 @@ function gateText(g) {
   return g.stat === 'range' ? `${STAT_NAME.range} ${sign}${v}` : `${STAT_NAME[g.stat]} ${sign}${v}%`;
 }
 
-function genLevel(lv) {
-  const rnd = mulberry(lv * 7919 + 3);
+function genSegment(lv) {
+  const rnd = mulberry(runSeed + lv * 7919);
   const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
-  const diff = 0.7 + lv * 0.08;
-  const L = Math.min(420, 240 + lv * 14);
-  const exp = { tier: 0, dmg: 1, rate: 1, ride: 0 };
+  const diff = 0.7 + lv * 0.12;
+  const L = 230 + Math.min(lv, 8) * 10;
   // 탈것을 탄 뒤로는 탈것 화력 일부(부서질 수도 있으니 절반)를 더해서 적 체력을 정한다
   const dps = () => weaponDps(exp.tier, exp.dmg, exp.rate) * (1 + exp.ride);
   const rideDef = vehicleFor(lv);
   let rideAt = rideDef ? L * 0.27 : Infinity;
   const specs = [];
-  const crateAt = [0.14, 0.38, 0.6, 0.8].map((f) => f * L);
+  const crateAt = (lv === 1 ? [0.14, 0.38, 0.6, 0.8] : [0.36, 0.72]).map((f) => f * L);
   let ci = 0, z = 22, last = '';
   const goodStat = () => {
     const stat = ['dmg', 'rate', 'range'][ri(0, 2)];
@@ -175,7 +178,7 @@ function genLevel(lv) {
       specs.push({ type: 'crate', z, x, hp: Math.round(dps() * 1.5 * diff + 10), tier: exp.tier + 1 });
       // 상자 반대편엔 쥐 몇 마리
       specs.push({ type: 'wave', z: z + 4, x: -x, n: ri(2, 3), kind: 'mouse', hp: Math.max(5, Math.round(dps() * 0.16 * diff)) });
-      exp.tier = Math.min(4, exp.tier + 1);
+      if (exp.tier >= 4) exp.dmg *= 1.2; else exp.tier++;
       z += 24; last = 'crate';
       continue;
     }
@@ -217,9 +220,9 @@ function genLevel(lv) {
     if (rnd() < 0.18) specs.push({ type: 'fish', z: z + 11, x: rnd() < 0.5 ? -2.3 : 2.3 });
     z += 20 + rnd() * 7;
   }
-  // 보스 체력은 게이트 운에 덜 흔들리게 배율 상한을 둔다
-  const mult = Math.min(exp.dmg * exp.rate, 1.3 + lv * 0.06);
-  const bossHp = Math.round(weaponDps(exp.tier, 1, 1) * mult * (10 + lv * 0.8) * diff * (rideDef ? 1 + rideDef.share * 0.8 : 1));
+  // 보스 체력: 게이트를 잘 골랐을 때 화력의 65% 기준
+  const mult = exp.dmg * exp.rate * 0.65;
+  const bossHp = Math.round(weaponDps(exp.tier, 1, 1) * mult * (8 + lv * 0.7) * diff * (rideDef ? 1 + rideDef.share * 0.8 : 1));
   return { L, specs, bossHp, diff, rnd };
 }
 
@@ -236,19 +239,31 @@ function clearLevel() {
   dusts = [];
   for (const c of coins) scene.remove(c.mesh);
   coins = [];
-  if (world) { scene.remove(world); disposeTree(world); world = null; }
+  for (const w of worlds) { scene.remove(w); disposeTree(w); }
+  worlds = [];
   if (boss) { scene.remove(boss.model.root); disposeTree(boss.model.root); boss = null; }
   dismount(false);
   for (const k in shotPools) shotPools[k].clear();
   particles.pool.clear(); rings.clear();
 }
 
-function spawnLevel() {
+// 새 판: 첫 구간부터
+function newRun() {
   clearLevel();
-  const lv = genLevel(save.level);
-  len = lv.L;
-  world = buildWorld(len, lv.rnd);
-  scene.add(world);
+  phase = 1; bonusScore = 0; bossKills = 0;
+  runSeed = (Math.random() * 1e9) | 0;
+  exp = { tier: 0, dmg: 1, rate: 1, ride: 0 };
+  spawnSegment(0);
+}
+// z0부터 구간 하나를 붙인다 (길, 장애물, 끝의 보스)
+function spawnSegment(z0) {
+  const lv = genSegment(phase);
+  segZ0 = z0; len = z0 + lv.L;
+  const w = buildWorld(lv.L, lv.rnd, z0 === 0 ? -40 : WORLD_TAIL);
+  w.position.z = z0;
+  scene.add(w); worlds.push(w);
+  while (worlds.length > 2) { const o = worlds.shift(); scene.remove(o); disposeTree(o); }
+  for (const s of lv.specs) s.z += z0;
   for (const s of lv.specs) {
     if (s.type === 'gates') {
       const obj = new THREE.Group(); obj.position.z = s.z;
@@ -310,7 +325,7 @@ function spawnLevel() {
   }
   const bm = GLB.boss ? createBossGlb(GLB.boss, GLB_OPTS.boss) : createBoss();
   bm.root.scale.setScalar(1.25);
-  boss = { model: bm, x: 0, z: len + 20, hp: lv.bossHp, max: lv.bossHp, dmg: 16 + save.level * 2 };
+  boss = { model: bm, x: 0, z: len + 20, hp: lv.bossHp, max: lv.bossHp, dmg: 16 + phase * 3 };
   bm.root.position.set(0, 0, boss.z);
   scene.add(bm.root);
 }
@@ -329,11 +344,12 @@ function setHero(kind) {
   if (hero && hero !== menuCats[kind]) scene.remove(hero.root);
   hero = menuCats[kind] || makeCat(kind);
 }
+const calcHpMax = () => Math.round(100 * (1 + 0.15 * save.up.hp) * (hero.kind === 'nodeok' ? 1.2 : 1));
 function resetRun() {
   stats.tier = 0; stats.dmg = 1; stats.rate = 1; stats.range = 16;
-  hpMax = Math.round(100 * (1 + 0.15 * save.up.hp) * (hero.kind === 'nodeok' ? 1.2 : 1));
+  hpMax = calcHpMax();
   dismount(false);
-  hp = hpMax; invuln = 0; runCoins = 0; heroZ = 0; heroX = 0; targetX = 0; speed = 0; fireT = 0; bossAtk = 2.5;
+  hp = hpMax; invuln = 0; runCoins = 0; bonusScore = 0; heroZ = 0; heroX = 0; targetX = 0; speed = 0; fireT = 0; bossAtk = 2.5;
   hero.setWeapon(buildWeapon(0));
   hero.root.position.set(0, 0, 0); hero.root.rotation.set(0, 0, 0);
 }
@@ -341,8 +357,7 @@ function resetRun() {
 // ---------- 메뉴 장면 ----------
 const menuX = (k) => (PLAYABLE.length < 2 ? 0 : k === 'kung' ? -1.05 : 1.05);
 function setupMenuScene() {
-  clearLevel();
-  spawnLevel();
+  newRun();
   if (!PLAYABLE.includes(save.cat)) save.cat = PLAYABLE[0];
   for (const k of PLAYABLE) {
     if (!menuCats[k]) menuCats[k] = makeCat(k);
@@ -517,6 +532,8 @@ function kill(e) {
   particles.emit(p, { n: 6, color: '#ffffff', speed: 3, up: 3, size: 0.1, life: 0.5 });
   sfx.kill();
   if (e.kind === 'brute') { freeze(0.09); buzz(30); shake = Math.max(shake, 0.35); }
+  const pts = e.kind === 'brute' ? 50 : e.kind === 'robot' ? 30 : 10;
+  addScore(pts);
   const n = e.kind === 'brute' ? 4 : 1;
   for (let i = 0; i < n; i++) dropCoin(V(e.x + (Math.random() - 0.5), 0.8, e.z));
   removeEnt(e);
@@ -551,9 +568,11 @@ function explode(p, radius, dmg, hurtHero = true, soft = false) {
   }
 }
 
+function addScore(n) { if (state !== 'dead') bonusScore += n; }
 function breakObj(e, byShot) {
   if (e.dead) return;
   removeEnt(e);
+  if (byShot) addScore(e.type === 'crate' ? 30 : e.type === 'wall' ? 20 : 10);
   const p = V(e.x, 0.8, e.z);
   if (e.type === 'crate') {
     particles.emit(p, { n: 22, color: '#c98b4a', speed: 6, up: 6, size: 0.2, life: 0.8, grav: 14 });
@@ -773,7 +792,7 @@ function update(dt) {
     if (stateT > 1.6) showResult(false);
   } else if (state === 'win') {
     hero.update(dt);
-    if (stateT > 2.2) showResult(true);
+    if (stateT > 2.4) nextPhase();
   }
 
   if (boss && state !== 'menu') boss.model.update(dt, heroX);
@@ -782,7 +801,10 @@ function update(dt) {
   particles.update(dt);
   rings.update(dt);
   updateCoins(dt);
-  for (const c of clouds) { c.position.x += dt * 0.6; if (c.position.x > 70) c.position.x = -70; }
+  for (const c of clouds) {
+    c.position.x += dt * 0.6; if (c.position.x > 70) c.position.x = -70;
+    if (c.position.z < heroZ - 60) c.position.z += 500; // 끝없이 달리니 구름도 앞으로 다시 보낸다
+  }
   updateCamera(dt);
   updateHud();
 }
@@ -840,7 +862,16 @@ function updateWorld(dt, frozen) {
       e.pk.vehicle.root.rotation.y += dt * 1.3;
       e.pk.vehicle.update(dt, 0);
       e.pk.pad.material.opacity = 0.55 + Math.sin(time * 6) * 0.3;
-      if (!ride && !frozen && Math.abs(e.z - hz) < 1.4 && Math.abs(e.x - hx) < 1.6) mount(e);
+      if (!frozen && Math.abs(e.z - hz) < 1.4 && Math.abs(e.x - hx) < 1.6) {
+        if (ride && ride.def.key === e.def.key) {
+          // 같은 탈것이면 장갑만 가득 수리
+          removeEnt(e); ride.armor = ride.max; sfx.heal();
+          popup('장갑 수리!', '#8fd0ff', V(hx, 3, hz), true);
+        } else {
+          dismount(false); // 타던 탈것은 내리고 새 탈것으로 갈아탄다
+          mount(e);
+        }
+      }
     } else if (e.type === 'fish') {
       e.obj.rotation.y += dt * 3; e.obj.position.y = 1 + Math.sin(time * 4) * 0.15;
       const dx = e.x - hx, dz = e.z - hz;
@@ -878,7 +909,7 @@ function updateBoss(dt) {
   if (bossAtk <= 0 && boss.z <= stopZ + 2) {
     const phase = boss.hp / boss.max;
     const n = phase < 0.35 ? 3 : phase < 0.7 ? 2 : 1;
-    bossAtk = Math.max(1.0, 2.4 - save.level * 0.06) + (n - 1) * 0.3;
+    bossAtk = Math.max(0.9, 2.4 - phase * 0.12) + (n - 1) * 0.3;
     for (let i = 0; i < n; i++) {
       const tx = clamp(heroX + (i - (n - 1) / 2) * 2.2 + (Math.random() - 0.5) * 0.6, -MOVE_W, MOVE_W);
       const mesh = new THREE.Mesh(dustGeo, dustMat); mesh.castShadow = true;
@@ -911,10 +942,30 @@ function updateBoss(dt) {
     state = 'win'; stateT = 0; hero.mode = 'win'; music.stop(); sfx.win(); freeze(0.25); buzz([60, 40, 60, 40, 220]);
     for (let i = 0; i < 4; i++) setTimeout(() => explode(V(boss.x + (Math.random() - 0.5) * 3, 1 + Math.random() * 3, boss.z), 0, 0, false), i * 180);
     setTimeout(() => { if (boss) { boss.model.root.visible = false; particles.emit(V(boss.x, 2, boss.z), { n: 60, color: '#7b3fd1', speed: 9, up: 9, size: 0.3, life: 1.1 }); } }, 700);
-    for (let i = 0; i < 12; i++) dropCoin(V(boss.x + (Math.random() - 0.5) * 3, 2, boss.z - 2));
+    for (let i = 0; i < 12 + phase * 3; i++) dropCoin(V(boss.x + (Math.random() - 0.5) * 3, 2, boss.z - 2));
+    const pts = 300 * phase;
+    addScore(pts); bossKills++;
+    toast('보스 처치!', `+${pts.toLocaleString()}점`);
+    persist();
     for (const d of dusts) scene.remove(d.mesh, d.mark);
     dusts = [];
   }
+}
+
+// 보스를 쓰러뜨리면 다음 구간을 이어 붙이고 계속 달린다
+function nextPhase() {
+  phase++;
+  if (boss) { scene.remove(boss.model.root); disposeTree(boss.model.root); boss = null; }
+  for (const e of ents) if (!e.dead) removeEnt(e);
+  ents = [];
+  spawnSegment(len);
+  state = 'play'; stateT = 0;
+  hero.mode = ride ? 'idle' : 'run';
+  hero.root.rotation.set(0, 0, 0);
+  $('bossbar').hidden = true;
+  music.play('run');
+  const nv = vehicleFor(phase);
+  toast(`구간 ${phase}`, nv && nv.minLv === phase ? `새 탈것 등장: ${nv.name}!` : '적이 더 강해졌어요!');
 }
 
 function updateCoins(dt) {
@@ -926,7 +977,7 @@ function updateCoins(dt) {
     else {
       tmp2.set(heroX, 1, heroZ);
       c.mesh.position.lerp(tmp2, Math.min(1, dt * (6 + c.t * 10)));
-      if (c.mesh.position.distanceTo(tmp2) < 0.5) { runCoins += 1; sfx.coin(); scene.remove(c.mesh); coins.splice(i, 1); }
+      if (c.mesh.position.distanceTo(tmp2) < 0.5) { runCoins += 1; save.coins += 1; sfx.coin(); scene.remove(c.mesh); coins.splice(i, 1); }
     }
   }
 }
@@ -969,16 +1020,18 @@ function updateHud() {
   if (state === 'menu' || state === 'result') return;
   $('hpFill').style.width = `${(hp / hpMax) * 100}%`;
   $('hpText').textContent = `${Math.ceil(hp)} / ${hpMax}`;
-  $('prog').style.width = `${clamp(heroZ / len, 0, 1) * 100}%`;
+  $('prog').style.width = `${clamp((heroZ - segZ0) / (len - segZ0), 0, 1) * 100}%`;
+  $('hudScore').textContent = score().toLocaleString();
   $('armorBar').hidden = !ride;
   if (ride) {
     $('armorFill').style.width = `${Math.max(0, ride.armor / ride.max) * 100}%`;
     $('hpText').textContent = `${Math.ceil(hp)} / ${hpMax} · 장갑 ${Math.max(0, Math.ceil(ride.armor))}`;
   }
-  const key = `${stats.tier}|${runCoins}|${stats.dmg.toFixed(2)}|${stats.rate.toFixed(2)}|${stats.range}|${ride ? ride.def.key : ''}`;
+  const key = `${stats.tier}|${save.coins}|${phase}|${stats.dmg.toFixed(2)}|${stats.rate.toFixed(2)}|${stats.range}|${ride ? ride.def.key : ''}`;
   if (key !== hudCache) {
     hudCache = key;
-    $('coinText').textContent = save.coins + runCoins;
+    $('coinText').textContent = save.coins;
+    $('hudStage').textContent = `구간 ${phase}`;
     $('wName').textContent = WEAPONS[stats.tier].name;
     $('wPips').innerHTML = WEAPONS.map((_, i) => `<i class="${i <= stats.tier ? 'on' : ''}"></i>`).join('');
     $('wStats').textContent = `공격 ×${stats.dmg.toFixed(2)} · 연사 ×${stats.rate.toFixed(2)} · 사거리 ${stats.range}`;
@@ -991,7 +1044,7 @@ function updateHud() {
 // ---------- 메뉴 / 결과 ----------
 function showHud(on) { $('hud').hidden = !on; $('weaponChip').hidden = !on; }
 function renderMenu() {
-  $('menuStage').textContent = `STAGE ${save.level}`;
+  $('menuStage').textContent = `최고 ${save.bestScore.toLocaleString()}점`;
   $('menuCoins').textContent = save.coins;
   $('pick-nodeok').hidden = !PLAYABLE.includes('nodeok');
   $('picks').classList.toggle('solo', PLAYABLE.length < 2);
@@ -1001,21 +1054,25 @@ function renderMenu() {
     b.classList.toggle('on', save.cat === k);
     b.setAttribute('aria-pressed', save.cat === k ? 'true' : 'false');
   }
-  const cur = vehicleFor(save.level), nxt = VEHICLES.find((v) => v.minLv > save.level);
-  $('rideNow').textContent = cur ? `${cur.name} · ${cur.weapon}` : '아직 없어요';
-  $('rideNext').textContent = nxt ? `다음 탈것: ${nxt.name} (STAGE ${nxt.minLv})` : '모든 탈것을 열었어요!';
+}
+// 강화 버튼 (일시정지 화면에서 쓴다)
+function renderUps() {
+  $('pauseCoins').textContent = save.coins;
   const box = $('ups'); box.innerHTML = '';
   for (const u of UPS) {
     const l = save.up[u.key], cost = upCost(l);
     const b = document.createElement('button');
     b.type = 'button'; b.id = `up-${u.key}`;
     b.className = 'up' + (save.coins < cost ? ' poor' : '');
-    b.innerHTML = `<span class="un">${u.name}</span><span class="ul">Lv.${l + 1} · ${u.desc(l)}</span><span class="uc"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#ffcf33" stroke="#b88600" stroke-width="1.5"/></svg>${cost}</span>`;
+    b.innerHTML = `<span class="un">${u.name}</span><span class="ul">${u.desc(l)} → ${u.desc(l + 1)}</span><span class="uc"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#ffcf33" stroke="#b88600" stroke-width="1.5"/></svg>${cost}</span>`;
     b.setAttribute('aria-label', `${u.name} 강화, ${cost} 코인`);
     b.addEventListener('click', () => {
       initAudio();
       if (save.coins < cost) { sfx.bad(); return; }
-      save.coins -= cost; save.up[u.key]++; persist(); sfx.upgrade(); renderMenu();
+      save.coins -= cost; save.up[u.key]++; persist(); sfx.upgrade();
+      if (u.key === 'hp') { const old = hpMax; hpMax = calcHpMax(); hp += hpMax - old; }
+      hudCache = ''; renderUps();
+      $('up-' + u.key)?.focus({ preventScroll: true });
     });
     box.appendChild(b);
   }
@@ -1048,35 +1105,24 @@ function startGame(fromMenu) {
   selectRing.visible = false;
   $('portrait').src = `assets/${save.cat}_2_L.png`;
   $('menu').hidden = true; $('result').hidden = true; showHud(true); $('bossbar').hidden = true;
-  $('hudStage').textContent = `STAGE ${save.level}`;
   hudCache = '';
   state = fromMenu ? 'intro' : 'intro'; introT = fromMenu ? 0 : 0.35; stateT = 0;
   dmgAcc.clear();
   music.play('run');
 }
-function showResult(win) {
+function showResult() {
   state = 'result';
-  let earned = runCoins;
-  if (win) {
-    const bonus = 30 + save.level * 15;
-    earned += bonus;
-    $('resTitle').textContent = 'STAGE CLEAR!'; $('resTitle').className = 'res-title win';
-    $('resSub').textContent = `${WEAPONS[stats.tier].name}로 청소기 대마왕을 물리쳤어요`;
-    $('resBreak').textContent = `주운 코인 ${runCoins} + 클리어 보너스 ${bonus}`;
-    $('nextBtn').textContent = '다음 스테이지';
-    save.best = Math.max(save.best, save.level); save.level++;
-    const nv = vehicleFor(save.level);
-    $('resUnlock').hidden = !(nv && nv.minLv === save.level);
-    if (nv) $('resUnlock').textContent = `새 탈것 해금! ${nv.name} · ${nv.weapon}`;
-  } else {
-    $('resTitle').textContent = '쓰러졌어요…'; $('resTitle').className = 'res-title lose';
-    $('resSub').textContent = `${Math.round(clamp(heroZ / len, 0, 1) * 100)}% 지점까지 갔어요`;
-    $('resBreak').textContent = `주운 코인 ${runCoins}`;
-    $('nextBtn').textContent = '다시 도전';
-    $('resUnlock').hidden = true;
-  }
-  save.coins += earned; persist();
-  $('resCoins').textContent = earned;
+  const sc = score(), isBest = sc > save.bestScore;
+  if (isBest) save.bestScore = sc;
+  persist();
+  $('resTitle').textContent = '게임 오버'; $('resTitle').className = 'res-title lose';
+  $('resScore').textContent = sc.toLocaleString();
+  $('resBest').textContent = isBest ? '최고 기록 달성!' : `최고 기록 ${save.bestScore.toLocaleString()}점`;
+  $('resBest').classList.toggle('new', isBest);
+  $('resSub').textContent = `${Math.floor(heroZ).toLocaleString()}m 달림 · 보스 ${bossKills}마리 처치`;
+  $('resBreak').textContent = `이번 판에 주운 코인 ${runCoins} (일시정지 화면에서 강화에 쓸 수 있어요)`;
+  $('nextBtn').textContent = '다시 달리기';
+  $('resCoins').textContent = runCoins;
   showHud(false); $('bossbar').hidden = true; $('result').hidden = false;
   $('nextBtn').focus({ preventScroll: true });
 }
@@ -1094,7 +1140,7 @@ $('muteBtn').addEventListener('click', () => {
 });
 // ---------- 일시정지 ----------
 let paused = false;
-const canPause = () => state === 'intro' || state === 'play' || state === 'boss';
+const canPause = () => state === 'intro' || state === 'play' || state === 'boss' || state === 'win';
 function setPaused(p) {
   if (p && !canPause()) return;
   if (p === paused) return;
@@ -1102,12 +1148,13 @@ function setPaused(p) {
   $('pause').hidden = !p;
   if (p) {
     drag = null; keys.l = keys.r = false;
-    $('pauseSub').textContent = `STAGE ${save.level} · ${Math.round(clamp(heroZ / len, 0, 1) * 100)}% · 체력 ${Math.ceil(hp)}/${hpMax}`;
-    music.stop();
+    $('pauseSub').textContent = `${score().toLocaleString()}점 · 구간 ${phase} · 체력 ${Math.ceil(hp)}/${hpMax}`;
+    renderUps();
+    music.stop(); persist();
     $('resumeBtn').focus({ preventScroll: true });
   } else {
     last = performance.now();
-    if (canPause()) music.play(state === 'boss' ? 'boss' : 'run');
+    if (canPause() && state !== 'win') music.play(state === 'boss' ? 'boss' : 'run');
   }
 }
 $('pauseBtn').addEventListener('click', () => setPaused(true));
@@ -1133,8 +1180,9 @@ function frame(now) {
 // 자동 플레이 검증용 훅
 window.__rg = {
   step: (dt) => update(dt),
-  get: () => ({ state, heroX, heroZ, hp, hpMax, len, ents, stats, boss, runCoins, ride }),
+  get: () => ({ state, heroX, heroZ, hp, hpMax, len, ents, stats, boss, runCoins, ride, phase, score: score(), bossKills, segZ0, stateT, paused, hitStop }),
   setTarget: (x) => { targetX = clamp(x, -MOVE_W, MOVE_W); },
+  hurt: (d) => { invuln = 0; hurt(d); },
   start: () => startGame(true),
   save,
 };

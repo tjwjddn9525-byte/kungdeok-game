@@ -302,14 +302,17 @@ function roadTexture() {
   return t;
 }
 
-export function buildWorld(len, rnd) {
+// 한 구간의 배경: start ~ len+80 까지 깐다 (끝없이 달릴 때 다음 구간이 이어서 붙는다)
+export const WORLD_TAIL = 80;
+export function buildWorld(len, rnd, start = -40) {
   const world = new THREE.Group();
-  const total = len + 120;
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(220, total + 200), toon('#9fd98a'));
-  ground.rotation.x = -Math.PI / 2; ground.position.set(0, -0.02, total / 2 - 60); ground.receiveShadow = true; world.add(ground);
+  const end = len + WORLD_TAIL, total = end - start;
+  const g0 = start < 0 ? start - 160 : start; // 첫 구간은 메뉴 화면 뒤쪽까지 땅을 깐다
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(220, end - g0), toon('#9fd98a'));
+  ground.rotation.x = -Math.PI / 2; ground.position.set(0, -0.02, (g0 + end) / 2); ground.receiveShadow = true; world.add(ground);
   const rt = roadTexture(); rt.repeat.set(2, total / 4);
   const road = new THREE.Mesh(new THREE.PlaneGeometry(8.4, total), new THREE.MeshToonMaterial({ map: rt }));
-  road.rotation.x = -Math.PI / 2; road.position.set(0, 0, total / 2 - 40); road.receiveShadow = true; world.add(road);
+  road.rotation.x = -Math.PI / 2; road.position.set(0, 0, (start + end) / 2); road.receiveShadow = true; world.add(road);
 
   // 연석 (번갈아 색)
   const curbN = Math.ceil(total / 2);
@@ -317,14 +320,14 @@ export function buildWorld(len, rnd) {
   const m = new THREE.Matrix4(), col = new THREE.Color(), q = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1);
   let k = 0;
   for (let i = 0; i < curbN; i++) for (const s of [-1, 1]) {
-    m.compose(new THREE.Vector3(s * 4.45, 0.17, -40 + i * 2 + 1), q, sc);
+    m.compose(new THREE.Vector3(s * 4.45, 0.17, start + i * 2 + 1), q, sc);
     curb.setMatrixAt(k, m); curb.setColorAt(k, col.set(i % 2 ? '#ff6f86' : '#fff4e6')); k++;
   }
   curb.receiveShadow = true; world.add(curb);
 
   // 나무, 집, 바위, 캣타워
   const trunks = [], crowns = [], houses = [], roofs = [], rocks = [], posts = [], decks = [];
-  for (let z = -30; z < total; z += 3 + rnd() * 3) {
+  for (let z = start + 2; z < end - 3; z += 3 + rnd() * 3) {
     for (const s of [-1, 1]) {
       const x = s * (6.2 + rnd() * 14), zz = z + rnd() * 3, r = rnd();
       if (r < 0.5) { const h = 0.8 + rnd() * 1.2, sz = 1 + rnd() * 1.1; trunks.push([x, zz, h]); crowns.push([x, zz, h, sz]); }
@@ -353,18 +356,18 @@ export function buildWorld(len, rnd) {
   // 울타리와 꽃
   for (const s of [-1, 1]) {
     const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, total), toon('#fff8ec'));
-    rail.position.set(s * 5.3, 0.55, total / 2 - 40); rail.castShadow = true; world.add(rail);
+    rail.position.set(s * 5.3, 0.55, (start + end) / 2); rail.castShadow = true; world.add(rail);
     const rail2 = rail.clone(); rail2.position.y = 0.3; world.add(rail2);
   }
   const fposts = [];
-  for (let z = -40; z < total - 40; z += 1.6) { fposts.push([-5.3, z]); fposts.push([5.3, z]); }
+  for (let z = start; z < end; z += 1.6) { fposts.push([-5.3, z]); fposts.push([5.3, z]); }
   inst(new THREE.BoxGeometry(0.16, 0.8, 0.16), toon('#fff8ec'), fposts, ([x, z], mm) => mm.compose(new THREE.Vector3(x, 0.4, z), q, sc));
   const flowers = [];
-  for (let i = 0; i < total * 2.2; i++) flowers.push([(rnd() < 0.5 ? -1 : 1) * (5.7 + rnd() * 9), -40 + rnd() * total]);
+  for (let i = 0; i < total * 2.2; i++) flowers.push([(rnd() < 0.5 ? -1 : 1) * (5.7 + rnd() * 9), start + rnd() * total]);
   const fc = ['#ff8fab', '#ffd23f', '#ffffff', '#b28dff', '#ff9f43'];
   inst(new THREE.IcosahedronGeometry(0.13, 0), toon('#ffffff'), flowers, ([x, z], mm) => mm.compose(new THREE.Vector3(x, 0.12, z), q, sc), (a, i) => fc[i % 5]);
   const tufts = [];
-  for (let i = 0; i < total * 1.5; i++) tufts.push([(rnd() < 0.5 ? -1 : 1) * (5.6 + rnd() * 16), -40 + rnd() * total, 0.5 + rnd() * 0.6]);
+  for (let i = 0; i < total * 1.5; i++) tufts.push([(rnd() < 0.5 ? -1 : 1) * (5.6 + rnd() * 16), start + rnd() * total, 0.5 + rnd() * 0.6]);
   inst(new THREE.ConeGeometry(0.18, 0.5, 5), toon('#6fbf5c'), tufts, ([x, z, s], mm) => mm.compose(new THREE.Vector3(x, 0.2 * s, z), q, new THREE.Vector3(s, s, s)));
 
   // 결승 경기장
