@@ -11,7 +11,7 @@ import { VEHICLES, vehicleFor, createVehiclePickup } from './vehicles.js';
 
 const RW = 4;           // 도로 반폭
 const MOVE_W = 3.4;     // 주인공이 움직일 수 있는 폭
-const RUN_SPEED = 8;
+const RUN_SPEED = 8; // 구간이 오를수록 빨라진다 (runSpeed())
 // 지금은 3D 모델이 있는 쿵만 플레이 (노덕 모델이 생기면 'nodeok'을 다시 넣는다)
 const PLAYABLE = ['kung'];
 const HERO_SCALE = 1.4;
@@ -83,7 +83,7 @@ const UPS = [
   { key: 'rate', name: '연사', desc: (l) => `+${l * 12}%` },
   { key: 'hp', name: '체력', desc: (l) => `+${l * 15}%` },
 ];
-const upCost = (l) => Math.round(60 * Math.pow(1.6, l));
+const upCost = (l) => Math.round(80 * Math.pow(1.7, l));
 
 // ---------- 공용 효과 ----------
 const particles = new Particles(scene);
@@ -144,10 +144,12 @@ function gateText(g) {
   return g.stat === 'range' ? `${STAT_NAME.range} ${sign}${v}` : `${STAT_NAME[g.stat]} ${sign}${v}%`;
 }
 
+const runSpeed = () => RUN_SPEED + Math.min(phase - 1, 6) * 0.6;
 function genSegment(lv) {
   const rnd = mulberry(runSeed + lv * 7919);
   const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
-  const diff = 0.7 + lv * 0.12;
+  // 구간이 오를수록 가파르게 (강화를 많이 해도 언젠가는 막히게)
+  const diff = 0.95 + lv * 0.2 + lv * lv * 0.03;
   const L = 230 + Math.min(lv, 8) * 10;
   // 탈것을 탄 뒤로는 탈것 화력 일부(부서질 수도 있으니 절반)를 더해서 적 체력을 정한다
   const dps = () => weaponDps(exp.tier, exp.dmg, exp.rate) * (1 + exp.ride);
@@ -167,7 +169,7 @@ function genSegment(lv) {
       rideAt = Infinity;
       const x = rnd() < 0.5 ? -2 : 2;
       specs.push({ type: 'ride', z: z + 4, x, def: rideDef });
-      specs.push({ type: 'wave', z: z + 9, x: -x, n: ri(3, 5), kind: 'mouse', hp: Math.max(5, Math.round(dps() * 0.16 * diff)) });
+      specs.push({ type: 'wave', z: z + 9, x: -x, n: ri(3, 5), kind: 'mouse', hp: Math.max(5, Math.round(dps() * 0.2 * diff)) });
       exp.ride = rideDef.share * 0.5;
       z += 28; last = 'ride';
       continue;
@@ -177,7 +179,7 @@ function genSegment(lv) {
       const x = rnd() < 0.5 ? -2 : 2;
       specs.push({ type: 'crate', z, x, hp: Math.round(dps() * 1.5 * diff + 10), tier: exp.tier + 1 });
       // 상자 반대편엔 쥐 몇 마리
-      specs.push({ type: 'wave', z: z + 4, x: -x, n: ri(2, 3), kind: 'mouse', hp: Math.max(5, Math.round(dps() * 0.16 * diff)) });
+      specs.push({ type: 'wave', z: z + 4, x: -x, n: ri(2, 3), kind: 'mouse', hp: Math.max(5, Math.round(dps() * 0.2 * diff)) });
       if (exp.tier >= 4) exp.dmg *= 1.2; else exp.tier++;
       z += 24; last = 'crate';
       continue;
@@ -200,29 +202,29 @@ function genSegment(lv) {
       specs.push({ type: 'gates', z, sides: rnd() < 0.5 ? [s, o] : [o, s] });
       applyExp({ stat, v: 15 });
     } else if (type === 'wave') {
-      const n = Math.min(14, 3 + Math.floor(lv * 0.7) + ri(0, 3));
-      specs.push({ type: 'wave', z: z + 6, x: (rnd() - 0.5) * 2, n, kind: 'mouse', hp: Math.max(5, Math.round(d * 0.16 * diff)) });
-      if (lv >= 2 && rnd() < 0.45) specs.push({ type: 'wave', z: z + 12, x: (rnd() - 0.5) * 3, n: 1, kind: 'brute', hp: Math.round(d * 0.85 * diff) });
-      if (lv >= 3 && rnd() < 0.4) specs.push({ type: 'wave', z: z + 16, x: 0, n: ri(2, 3), kind: 'robot', hp: Math.round(d * 0.3 * diff) });
+      const n = Math.min(18, 4 + Math.floor(lv * 1.2) + ri(0, 3));
+      specs.push({ type: 'wave', z: z + 6, x: (rnd() - 0.5) * 2, n, kind: 'mouse', hp: Math.max(5, Math.round(d * 0.2 * diff)) });
+      if (rnd() < Math.min(0.85, 0.3 + lv * 0.12)) specs.push({ type: 'wave', z: z + 12, x: (rnd() - 0.5) * 3, n: lv >= 4 && rnd() < 0.5 ? 2 : 1, kind: 'brute', hp: Math.round(d * 0.9 * diff) });
+      if (lv >= 2 && rnd() < Math.min(0.8, 0.3 + lv * 0.1)) specs.push({ type: 'wave', z: z + 16, x: 0, n: ri(2, 3 + Math.floor(lv / 3)), kind: 'robot', hp: Math.round(d * 0.32 * diff) });
     } else if (type === 'wall') {
       if (rnd() < 0.65) {
         const left = rnd() < 0.5;
         specs.push({ type: 'wall', z, x0: left ? -RW : 0, x1: left ? 0 : RW, hp: Math.round(d * (1.2 + rnd() * 1.2) * diff + 10) });
-        specs.push({ type: 'wave', z: z + 5, x: left ? 2 : -2, n: ri(2, 4), kind: 'mouse', hp: Math.max(5, Math.round(d * 0.16 * diff)) });
+        specs.push({ type: 'wave', z: z + 5, x: left ? 2 : -2, n: ri(2, 4), kind: 'mouse', hp: Math.max(5, Math.round(d * 0.2 * diff)) });
       } else {
         specs.push({ type: 'wall', z, x0: -RW, x1: RW, hp: Math.round(d * 1.3 * diff + 10) });
       }
     } else {
       const n = ri(2, 4);
       for (let i = 0; i < n; i++) specs.push({ type: 'barrel', z: z + rnd() * 3, x: (rnd() - 0.5) * 6.4, hp: Math.max(4, Math.round(d * 0.25)) });
-      specs.push({ type: 'wave', z: z + 5, x: 0, n: ri(4, 7), kind: 'mouse', hp: Math.max(5, Math.round(d * 0.16 * diff)) });
+      specs.push({ type: 'wave', z: z + 5, x: 0, n: ri(4, 7), kind: 'mouse', hp: Math.max(5, Math.round(d * 0.2 * diff)) });
     }
-    if (rnd() < 0.18) specs.push({ type: 'fish', z: z + 11, x: rnd() < 0.5 ? -2.3 : 2.3 });
+    if (rnd() < 0.12) specs.push({ type: 'fish', z: z + 11, x: rnd() < 0.5 ? -2.3 : 2.3 });
     z += 20 + rnd() * 7;
   }
-  // 보스 체력: 게이트를 잘 골랐을 때 화력의 65% 기준
-  const mult = exp.dmg * exp.rate * 0.65;
-  const bossHp = Math.round(weaponDps(exp.tier, 1, 1) * mult * (8 + lv * 0.7) * diff * (rideDef ? 1 + rideDef.share * 0.8 : 1));
+  // 보스 체력: 게이트를 잘 골랐을 때 화력의 80% 기준
+  const mult = exp.dmg * exp.rate * 0.8;
+  const bossHp = Math.round(weaponDps(exp.tier, 1, 1) * mult * (7 + lv * 1.1) * diff * (rideDef ? 1 + rideDef.share * 0.8 : 1));
   return { L, specs, bossHp, diff, rnd };
 }
 
@@ -317,7 +319,9 @@ function spawnSegment(z0) {
         m.root.position.set(cx, 0, cz);
         ents.push({
           type: 'enemy', kind: s.kind, x: cx, z: cz, hp: s.hp, max: s.hp, m, obj: m.root, r: m.radius, active: false,
-          spd: s.kind === 'robot' ? 6.5 : s.kind === 'brute' ? 2.6 : 3.3, dmg: s.kind === 'brute' ? 26 : s.kind === 'robot' ? 14 : 10,
+          // 구간이 오를수록 적이 빠르고 아프게 문다
+          spd: (s.kind === 'robot' ? 6.5 : s.kind === 'brute' ? 2.6 : 3.3) * (1 + Math.min(phase - 1, 8) * 0.06),
+          dmg: Math.round((s.kind === 'brute' ? 26 : s.kind === 'robot' ? 14 : 10) * (1 + (phase - 1) * 0.2)),
         });
         scene.add(m.root);
       }
@@ -325,7 +329,7 @@ function spawnSegment(z0) {
   }
   const bm = GLB.boss ? createBossGlb(GLB.boss, GLB_OPTS.boss) : createBoss();
   bm.root.scale.setScalar(1.25);
-  boss = { model: bm, x: 0, z: len + 20, hp: lv.bossHp, max: lv.bossHp, dmg: 16 + phase * 3 };
+  boss = { model: bm, x: 0, z: len + 20, hp: lv.bossHp, max: lv.bossHp, dmg: 18 + phase * 5 };
   bm.root.position.set(0, 0, boss.z);
   scene.add(bm.root);
 }
@@ -765,7 +769,7 @@ function update(dt) {
     const prevX = heroX;
     heroX += (targetX - heroX) * Math.min(1, dt * 12);
     if (state === 'play') {
-      speed += (RUN_SPEED - speed) * Math.min(1, dt * 4);
+      speed += (runSpeed() - speed) * Math.min(1, dt * 4);
       heroZ += speed * dt;
     }
     hero.root.position.set(heroX, ride ? ride.def.seatY : 0, heroZ + (ride ? ride.def.seatZ : 0));
@@ -853,7 +857,7 @@ function updateWorld(dt, frozen) {
       if (Math.abs(e.z - hz) < 1.1 && Math.abs(e.x - hx) < 1.2) breakObj(e, false);
     } else if (e.type === 'wall') {
       e.m.flash.update(dt);
-      if (Math.abs(e.z - hz) < 0.7 && hx > e.x0 - 0.3 && hx < e.x1 + 0.3) { hurt(35); breakObj(e, false); }
+      if (Math.abs(e.z - hz) < 0.7 && hx > e.x0 - 0.3 && hx < e.x1 + 0.3) { hurt(40 + phase * 5); breakObj(e, false); }
     } else if (e.type === 'barrel') {
       e.m.flash.update(dt);
       const dx = e.x - hx, dz = e.z - hz;
@@ -876,7 +880,7 @@ function updateWorld(dt, frozen) {
       e.obj.rotation.y += dt * 3; e.obj.position.y = 1 + Math.sin(time * 4) * 0.15;
       const dx = e.x - hx, dz = e.z - hz;
       if (dx * dx + dz * dz < 1.2) {
-        const heal = Math.round(hpMax * 0.3);
+        const heal = Math.round(hpMax * 0.25);
         hp = Math.min(hpMax, hp + heal);
         if (ride) ride.armor = Math.min(ride.max, ride.armor + Math.round(ride.max * 0.3));
         popup(`체력 +${heal}`, '#7dffa8', V(hx, 2.2, hz), true);
@@ -907,9 +911,10 @@ function updateBoss(dt) {
   // 먼지 덩어리 던지기
   bossAtk -= dt;
   if (bossAtk <= 0 && boss.z <= stopZ + 2) {
-    const phase = boss.hp / boss.max;
-    const n = phase < 0.35 ? 3 : phase < 0.7 ? 2 : 1;
-    bossAtk = Math.max(0.9, 2.4 - phase * 0.12) + (n - 1) * 0.3;
+    const hpR = boss.hp / boss.max;
+    // 체력이 줄수록, 구간이 오를수록 먼지를 더 많이, 더 자주 던진다
+    const n = (hpR < 0.35 ? 3 : hpR < 0.7 ? 2 : 1) + (phase >= 3 ? 1 : 0);
+    bossAtk = Math.max(0.8, 2.2 - phase * 0.15) + (n - 1) * 0.25;
     for (let i = 0; i < n; i++) {
       const tx = clamp(heroX + (i - (n - 1) / 2) * 2.2 + (Math.random() - 0.5) * 0.6, -MOVE_W, MOVE_W);
       const mesh = new THREE.Mesh(dustGeo, dustMat); mesh.castShadow = true;
@@ -923,7 +928,7 @@ function updateBoss(dt) {
   }
   for (let i = dusts.length - 1; i >= 0; i--) {
     const d = dusts[i];
-    d.t += dt / 1.15;
+    d.t += dt / Math.max(0.8, 1.15 - phase * 0.04);
     const t = clamp(d.t, 0, 1);
     d.mesh.position.lerpVectors(d.from, d.to, t);
     d.mesh.position.y = lerp(d.from.y, 0.5, t) + Math.sin(t * Math.PI) * 4;

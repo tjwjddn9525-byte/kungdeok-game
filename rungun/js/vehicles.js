@@ -4,10 +4,10 @@ import { toon, part, G, Label } from './toon.js';
 
 // share: 탈것 무기 화력 = 지금 쿵 화력 × share, armor: 장갑 = 최대 체력 × armor
 export const VEHICLES = [
-  { key: 'kart', name: '골판지 카트', weapon: '쌍발 털실포', minLv: 1, share: 0.5, armor: 0.7, shot: 'yarn', rate: 9, speed: 34, pellets: 1, spread: 0, splash: 0, seatY: 0.5, seatZ: -0.24, camUp: 0.3 },
-  { key: 'tank', name: '청소기 탱크', weapon: '먼지 대포', minLv: 2, share: 0.7, armor: 1.0, shot: 'shell', rate: 1.6, speed: 24, pellets: 1, spread: 0, splash: 2.2, seatY: 1.0, seatZ: -0.18, camUp: 0.5 },
-  { key: 'mech', name: '참치캔 메카', weapon: '유도 미사일', minLv: 4, share: 0.9, armor: 1.2, shot: 'missile', rate: 3.4, speed: 17, pellets: 1, spread: 0, splash: 1.6, home: true, seatY: 1.74, seatZ: 0, camUp: 1.0 },
-  { key: 'ufo', name: '냥냥 UFO', weapon: '삼중 레이저', minLv: 6, share: 1.0, armor: 1.4, shot: 'laser', rate: 8, speed: 50, pellets: 3, spread: 0.24, splash: 0, seatY: 1.7, seatZ: 0, camUp: 0.9 },
+  { key: 'kart', name: '골판지 카트', weapon: '쌍발 털실포', minLv: 1, share: 0.5, armor: 0.5, shot: 'yarn', rate: 9, speed: 34, pellets: 1, spread: 0, splash: 0, seatY: 0.5, seatZ: -0.24, camUp: 0.3 },
+  { key: 'tank', name: '청소기 탱크', weapon: '먼지 대포', minLv: 2, share: 0.7, armor: 0.7, shot: 'shell', rate: 1.6, speed: 24, pellets: 1, spread: 0, splash: 2.2, seatY: 1.0, seatZ: -0.18, camUp: 0.5 },
+  { key: 'mech', name: '참치캔 메카', weapon: '유도 미사일', minLv: 4, share: 0.9, armor: 0.85, shot: 'missile', rate: 3.4, speed: 17, pellets: 1, spread: 0, splash: 1.6, home: true, seatY: 1.74, seatZ: 0, camUp: 1.0 },
+  { key: 'ufo', name: '냥냥 UFO', weapon: '삼중 레이저', minLv: 6, share: 1.0, armor: 1.0, shot: 'laser', rate: 8, speed: 50, pellets: 3, spread: 0.24, splash: 0, seatY: 1.7, seatZ: 0, camUp: 0.9 },
 ];
 
 export function vehicleFor(level) {
