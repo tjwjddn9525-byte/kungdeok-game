@@ -303,7 +303,7 @@ function roadTexture() {
 }
 
 // 한 구간의 배경: start ~ len+80 까지 깐다 (끝없이 달릴 때 다음 구간이 이어서 붙는다)
-export const WORLD_TAIL = 80;
+export const WORLD_TAIL = 110;
 export function buildWorld(len, rnd, start = -40) {
   const world = new THREE.Group();
   const end = len + WORLD_TAIL, total = end - start;

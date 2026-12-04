@@ -4,10 +4,10 @@ import { toon, part, G, Label } from './toon.js';
 
 // share: 탈것 무기 화력 = 지금 쿵 화력 × share, armor: 장갑 = 최대 체력 × armor
 export const VEHICLES = [
-  { key: 'kart', name: '골판지 카트', weapon: '쌍발 털실포', minLv: 1, share: 0.5, armor: 0.5, shot: 'yarn', rate: 9, speed: 34, pellets: 1, spread: 0, splash: 0, seatY: 0.5, seatZ: -0.24, camUp: 0.3 },
-  { key: 'tank', name: '청소기 탱크', weapon: '먼지 대포', minLv: 2, share: 0.7, armor: 0.7, shot: 'shell', rate: 1.6, speed: 24, pellets: 1, spread: 0, splash: 2.2, seatY: 1.0, seatZ: -0.18, camUp: 0.5 },
-  { key: 'mech', name: '참치캔 메카', weapon: '유도 미사일', minLv: 4, share: 0.9, armor: 0.85, shot: 'missile', rate: 3.4, speed: 17, pellets: 1, spread: 0, splash: 1.6, home: true, seatY: 1.74, seatZ: 0, camUp: 1.0 },
-  { key: 'ufo', name: '냥냥 UFO', weapon: '삼중 레이저', minLv: 6, share: 1.0, armor: 1.0, shot: 'laser', rate: 8, speed: 50, pellets: 3, spread: 0.24, splash: 0, seatY: 1.7, seatZ: 0, camUp: 0.9 },
+  { key: 'kart', name: '골판지 카트', weapon: '쌍발 털실포', minLv: 1, share: 0.5, armor: 0.5, shot: 'yarn', rate: 9, speed: 34, pellets: 1, spread: 0, splash: 0, seatY: 0.31, seatZ: -0.15, camUp: 0.2 },
+  { key: 'tank', name: '청소기 탱크', weapon: '먼지 대포', minLv: 2, share: 0.7, armor: 0.7, shot: 'shell', rate: 1.6, speed: 24, pellets: 1, spread: 0, splash: 2.2, seatY: 0.625, seatZ: -0.11, camUp: 0.3 },
+  { key: 'mech', name: '참치캔 메카', weapon: '유도 미사일', minLv: 4, share: 0.9, armor: 0.85, shot: 'missile', rate: 3.4, speed: 17, pellets: 1, spread: 0, splash: 1.6, home: true, seatY: 1.09, seatZ: 0, camUp: 0.6 },
+  { key: 'ufo', name: '냥냥 UFO', weapon: '삼중 레이저', minLv: 6, share: 1.0, armor: 1.0, shot: 'laser', rate: 8, speed: 50, pellets: 3, spread: 0.24, splash: 0, seatY: 1.06, seatZ: 0, camUp: 0.55 },
 ];
 
 export function vehicleFor(level) {
@@ -206,8 +206,8 @@ function buildUfo(g) {
 
 const BUILDERS = { kart: buildKart, tank: buildTank, mech: buildMech, ufo: buildUfo };
 
-// 쿵(1.4배 크기)과 어울리게 탈것도 키운다. seatY/seatZ는 이 배율을 곱한 값
-const VSCALE = 1.2;
+// 쿵(0.85배 크기)과 어울리는 크기. seatY/seatZ는 이 배율을 곱한 값
+const VSCALE = 0.75;
 export function createVehicle(def) {
   const root = new THREE.Group();
   const body = new THREE.Group(); body.scale.setScalar(VSCALE); root.add(body);
@@ -236,6 +236,6 @@ export function createVehiclePickup(def) {
   disc.position.y = 0.025; g.add(disc);
   const label = new Label({ w: 512, h: 160, size: 70, bg: 'rgba(42,29,61,0.88)', color: '#ffcf33', stroke: null });
   label.set(`탈것 · ${def.name}`);
-  const sp = label.sprite(3.2, 1.0); sp.position.y = def.key === 'kart' ? 3.0 : 3.9; g.add(sp);
+  const sp = label.sprite(2.6, 0.82); sp.position.y = def.key === 'kart' ? 2.0 : 2.6; g.add(sp);
   return { group: g, vehicle: v, pad, label: sp };
 }

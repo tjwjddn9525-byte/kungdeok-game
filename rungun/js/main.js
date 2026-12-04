@@ -16,7 +16,7 @@ const RUN_SPEED = 11; // 구간이 오를수록 빨라진다 (runSpeed())
 const SP = 1.35; // 빨라진 만큼 장애물 사이 간격도 벌린다
 // 지금은 3D 모델이 있는 쿵만 플레이 (노덕 모델이 생기면 'nodeok'을 다시 넣는다)
 const PLAYABLE = ['kung'];
-const HERO_SCALE = 1.4;
+const HERO_SCALE = 0.85; // 광고처럼 캐릭터를 작게, 길과 생쥐 떼가 넓게 보이게
 const HIT_R = 0.4; // 총알이 맞는 판정 반경
 const $ = (id) => document.getElementById(id);
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -170,6 +170,7 @@ const runSpeed = () => RUN_SPEED + Math.min(phase - 1, 8) * 0.5;
 function genSegment(lv) {
   const rnd = mulberry(runSeed + lv * 7919);
   const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+  const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
   // 구간이 오를수록 가파르게 (강화를 많이 해도 언젠가는 막히게)
   const diff = 0.95 + lv * 0.2 + lv * lv * 0.03;
   const L = (230 + Math.min(lv, 8) * 10) * SP;
@@ -185,64 +186,86 @@ function genSegment(lv) {
     return { stat, v: stat === 'range' ? ri(2, 4) : ri(2, 6) * 5 };
   };
   const badStat = () => { const stat = rnd() < 0.5 ? 'dmg' : 'rate'; return { stat, v: -ri(2, 4) * 5 }; };
-  // 생쥐 떼: 한두 발에 쓰러지지만 엄청 많이 몰려온다
-  const swarmN = (base) => Math.min(90, Math.round(base * (1 + lv * 0.35)));
-  const swarm = (z, x, w, n) => specs.push({ type: 'swarm', z, x, w, n, hp: Math.max(1, +(dps() * 0.045 * diff).toFixed(1)) });
   const applyExp = (g) => { if (g.stat === 'dmg') exp.dmg *= 1 + g.v / 100; else if (g.stat === 'rate') exp.rate *= 1 + g.v / 100; };
+  // 게이트 하나 (길 곳곳에 따로따로 선다). 노란 띠 게이트는 쏠수록 숫자가 오른다
+  const gate = (gz, x, w, kind) => {
+    let side;
+    if (kind === 'shoot') { const stat = rnd() < 0.5 ? 'dmg' : 'rate'; side = { stat, v: -ri(3, 7) * 5, shoot: true, step: Math.max(1, dps() * 0.05), prog: 0 }; }
+    else side = kind === 'good' ? goodStat() : badStat();
+    specs.push({ type: 'gates', z: gz, sides: [{ ...side, x, w }] });
+    return side;
+  };
+  // 생쥐 강: x0~x1 폭으로 depth 만큼 빽빽하게 (수백 마리)
+  const mouseHp = () => Math.max(1, +(dps() * 0.03 * diff).toFixed(1));
+  const river = (rz, x0, x1, depth, spd = 1.6) => specs.push({ type: 'swarm', z: rz, x0, x1, depth, hp: mouseHp(), spd });
+  const riverDepth = () => Math.min(40, 9 + lv * 3 + ri(0, 8));
+  const LANES = { left: [-3.7, -0.5], mid: [-1.7, 1.7], right: [0.5, 3.7] };
   while (z < L - 16) {
     if (z >= rideAt) {
       rideAt = Infinity;
       const x = rnd() < 0.5 ? -2 : 2;
       specs.push({ type: 'ride', z: z + 4, x, def: rideDef });
       exp.ride = rideDef.share * 0.5;
-      swarm(z + 14, -x * 0.6, 2.2, swarmN(14));
-      z += 28 * SP; last = 'ride';
+      river(z + 12, x > 0 ? -3.7 : -0.3, x > 0 ? 0.3 : 3.7, 8);
+      z += 26 * SP; last = 'ride';
       continue;
     }
     if (ci < crateAt.length && z >= crateAt[ci]) {
       ci++;
       const x = rnd() < 0.5 ? -2 : 2;
       specs.push({ type: 'crate', z, x, hp: Math.round(dps() * 1.1 * diff + 10), tier: exp.tier + 1 });
-      // 상자 반대편엔 생쥐 떼
-      swarm(z + 4, -x, 1.6, swarmN(8));
+      river(z + 3, x > 0 ? -3.7 : 0.2, x > 0 ? -0.2 : 3.7, 7);
       if (exp.tier >= 4) exp.dmg *= 1.2; else exp.tier++;
-      z += 24 * SP; last = 'crate';
+      z += 22 * SP; last = 'crate';
       continue;
     }
-    let r = rnd();
-    let type = r < 0.32 ? 'gates' : r < 0.46 ? 'shoot' : r < 0.74 ? 'wave' : r < 0.88 ? 'wall' : 'barrels';
-    if (type === last && type !== 'gates') type = 'gates';
+    const r = rnd();
+    let type = r < 0.38 ? 'river' : r < 0.6 ? 'gates' : r < 0.72 ? 'flood' : r < 0.86 ? 'wall' : 'barrels';
+    if (type === last && type !== 'river') type = 'river';
     last = type;
     const d = dps();
-    if (type === 'gates') {
-      let a = goodStat(), b = rnd() < 0.55 ? badStat() : goodStat();
-      if (b.stat === a.stat && b.v > 0) b.v = Math.max(5, Math.round(a.v / 2 / 5) * 5);
-      const pair = rnd() < 0.5 ? [a, b] : [b, a];
-      specs.push({ type: 'gates', z, sides: pair });
-      applyExp(a.v >= b.v || b.stat === 'range' ? a : b);
-    } else if (type === 'shoot') {
-      const stat = rnd() < 0.5 ? 'dmg' : 'rate';
-      const s = { stat, v: -ri(4, 8) * 5, shoot: true, step: Math.max(1, d * 0.05), prog: 0 };
-      const o = rnd() < 0.6 ? badStat() : { stat: 'range', v: 1 };
-      specs.push({ type: 'gates', z, sides: rnd() < 0.5 ? [s, o] : [o, s] });
-      applyExp({ stat, v: 15 });
-    } else if (type === 'wave') {
-      // 길 전체를 덮는 큰 생쥐 떼
-      swarm(z + 6, (rnd() - 0.5) * 1.5, 3.2, swarmN(ri(22, 32)));
-      if (rnd() < Math.min(0.85, 0.3 + lv * 0.12)) specs.push({ type: 'wave', z: z + 18, x: (rnd() - 0.5) * 3, n: lv >= 4 && rnd() < 0.5 ? 2 : 1, kind: 'brute', hp: Math.round(d * 0.9 * diff) });
-      if (lv >= 2 && rnd() < Math.min(0.8, 0.3 + lv * 0.1)) specs.push({ type: 'wave', z: z + 22, x: 0, n: ri(2, 3 + Math.floor(lv / 3)), kind: 'robot', hp: Math.round(d * 0.32 * diff) });
+    if (type === 'river') {
+      // 한 차선을 덮은 생쥐 강 + 옆 차선엔 게이트들
+      const lane = pick(['left', 'mid', 'right']);
+      const [x0, x1] = LANES[lane], depth = riverDepth();
+      river(z, x0, x1, depth);
+      const free = lane === 'left' ? [2.2] : lane === 'right' ? [-2.2] : [-3, 3];
+      // 같은 차선 게이트는 줄줄이 다 지나갈 수 있으니 좋은 게이트는 전부 예상 화력에 넣는다
+      const ng = ri(1, 3);
+      for (let i = 0; i < ng; i++) {
+        const gx = pick(free) + (lane === 'mid' ? 0 : (rnd() - 0.5) * 0.6);
+        const g = gate(z + 3 + (i / Math.max(1, ng - 1)) * Math.max(0, depth - 6), gx, lane === 'mid' ? 1.6 : 2.4, rnd() < 0.7 ? 'good' : rnd() < 0.5 ? 'shoot' : 'bad');
+        if (g.v > 0) applyExp(g); else if (g.shoot) applyExp({ stat: g.stat, v: 15 });
+      }
+      if (rnd() < Math.min(0.85, 0.25 + lv * 0.12)) specs.push({ type: 'wave', z: z + depth + 4, x: (x0 + x1) / 2, n: lv >= 4 && rnd() < 0.5 ? 2 : 1, kind: 'brute', hp: Math.round(d * 0.9 * diff) });
+      if (lv >= 2 && rnd() < Math.min(0.7, 0.2 + lv * 0.1)) specs.push({ type: 'wave', z: z + depth + 8, x: 0, n: ri(2, 3 + Math.floor(lv / 3)), kind: 'robot', hp: Math.round(d * 0.32 * diff) });
+      z += depth + 14;
+      continue;
+    } else if (type === 'gates') {
+      // 게이트가 길 곳곳에 흩어져 있다 (좋은 것, 나쁜 것, 쏘면 오르는 것)
+      const n = ri(2, 4);
+      const xs = [-2.8, -0.95, 0.95, 2.8].sort(() => rnd() - 0.5).slice(0, n);
+      // 흩어진 게이트는 줄 바꿔 가며 여러 개를 먹을 수 있다
+      xs.forEach((gx, i) => {
+        const g = gate(z + i * 3.2 + ri(0, 1) * 2, gx, 1.7, rnd() < 0.55 ? 'good' : rnd() < 0.45 ? 'shoot' : 'bad');
+        if (g.v > 0) applyExp(g); else if (g.shoot) applyExp({ stat: g.stat, v: 15 });
+      });
+    } else if (type === 'flood') {
+      // 길 전체를 덮는 생쥐 떼 (짧고 넓게)
+      river(z + 4, -3.8, 3.8, Math.min(16, 5 + lv * 1.5 + ri(0, 3)), 2.2);
     } else if (type === 'wall') {
       if (rnd() < 0.65) {
         const left = rnd() < 0.5;
         specs.push({ type: 'wall', z, x0: left ? -RW : 0, x1: left ? 0 : RW, hp: Math.round(d * (0.9 + rnd() * 0.9) * diff + 10) });
-        swarm(z + 6, left ? 2 : -2, 1.6, swarmN(10));
+        river(z + 4, left ? 0.3 : -3.7, left ? 3.7 : -0.3, 8);
       } else {
         specs.push({ type: 'wall', z, x0: -RW, x1: RW, hp: Math.round(d * 1.0 * diff + 10) });
       }
     } else {
-      const n = ri(2, 4);
-      for (let i = 0; i < n; i++) specs.push({ type: 'barrel', z: z + rnd() * 3, x: (rnd() - 0.5) * 6.4, hp: Math.max(4, Math.round(d * 0.25)) });
-      swarm(z + 6, 0, 3.2, swarmN(ri(16, 24))); // 드럼통을 쏘면 떼가 한꺼번에 날아간다
+      // 드럼통을 쏘면 주변 떼가 한꺼번에 날아간다
+      const n = ri(3, 5);
+      river(z, -3.8, 3.8, 10, 1.4);
+      for (let i = 0; i < n; i++) specs.push({ type: 'barrel', z: z + 1 + rnd() * 8, x: (rnd() - 0.5) * 6.4, hp: Math.max(4, Math.round(d * 0.25)) });
     }
     if (rnd() < 0.12) specs.push({ type: 'fish', z: z + 11, x: rnd() < 0.5 ? -2.3 : 2.3 });
     z += (20 + rnd() * 7) * SP;
@@ -271,7 +294,7 @@ function clearLevel() {
   if (boss) { scene.remove(boss.model.root); disposeTree(boss.model.root); boss = null; }
   dismount(false);
   for (const k in shotPools) shotPools[k].clear();
-  swarm.clear();
+  swarm.clear(); swarmQueue = [];
   particles.pool.clear(); rings.clear();
 }
 
@@ -295,10 +318,9 @@ function spawnSegment(z0) {
   for (const s of lv.specs) {
     if (s.type === 'gates') {
       const obj = new THREE.Group(); obj.position.z = s.z;
-      const halves = s.sides.map((side, i) => {
-        if (!side) return null;
-        const h = createGateHalf(RW);
-        h.group.position.x = i === 0 ? -RW / 2 : RW / 2;
+      const halves = s.sides.map((side) => {
+        const h = createGateHalf(side.w);
+        h.group.position.x = side.x;
         h.setStyle(side.v >= 0, !!side.shoot);
         h.label.lines(STAT_LONG[side.stat], valText(side));
         obj.add(h.group);
@@ -308,12 +330,13 @@ function spawnSegment(z0) {
       scene.add(obj);
     } else if (s.type === 'crate') {
       const m = createCrate();
+      m.group.scale.setScalar(0.8);
       m.group.position.set(s.x, 0, s.z);
       m.label.set(s.hp);
       const icon = buildWeapon(Math.min(4, s.tier));
       icon.group.scale.setScalar(1.7); icon.group.rotation.y = Math.PI / 2;
       m.icon.add(icon.group);
-      ents.push({ type: 'crate', x: s.x, z: s.z, hp: s.hp, max: s.hp, m, obj: m.group, hw: 0.85, hd: 0.85 });
+      ents.push({ type: 'crate', x: s.x, z: s.z, hp: s.hp, max: s.hp, m, obj: m.group, hw: 0.7, hd: 0.7 });
       scene.add(m.group);
     } else if (s.type === 'wall') {
       const w = s.x1 - s.x0;
@@ -324,17 +347,12 @@ function spawnSegment(z0) {
       scene.add(m.group);
     } else if (s.type === 'barrel') {
       const m = createBarrel();
+      m.group.scale.setScalar(0.8);
       m.group.position.set(s.x, 0, s.z); m.label.set(s.hp);
-      ents.push({ type: 'barrel', x: s.x, z: s.z, hp: s.hp, max: s.hp, m, obj: m.group, hw: 0.5, hd: 0.5 });
+      ents.push({ type: 'barrel', x: s.x, z: s.z, hp: s.hp, max: s.hp, m, obj: m.group, hw: 0.42, hd: 0.42 });
       scene.add(m.group);
     } else if (s.type === 'swarm') {
-      // 줄 맞춰 선 생쥐 떼 (조금씩 흐트러지게)
-      const cols = Math.max(2, Math.floor((s.w * 2) / 0.78) + 1);
-      for (let i = 0; i < s.n; i++) {
-        const c = i % cols, row = Math.floor(i / cols);
-        const x = clamp(s.x - s.w + (c / (cols - 1)) * s.w * 2 + (Math.random() - 0.5) * 0.3, -MOVE_W - 0.2, MOVE_W + 0.2);
-        swarm.add(x, s.z + row * 0.85 + (Math.random() - 0.5) * 0.4, s.hp);
-      }
+      swarmQueue.push(s); // 가까워지면 그때 만든다 (한 번에 수천 마리를 만들지 않게)
     } else if (s.type === 'ride') {
       const pk = createVehiclePickup(s.def);
       pk.group.position.set(s.x, 0, s.z);
@@ -348,11 +366,12 @@ function spawnSegment(z0) {
       const cols = Math.ceil(Math.sqrt(s.n * 1.6));
       for (let i = 0; i < s.n; i++) {
         const m = s.kind === 'robot' ? createRobot() : createMouse(s.kind);
+        m.root.scale.setScalar(0.65);
         const cx = clamp(s.x + ((i % cols) - (cols - 1) / 2) * (s.kind === 'brute' ? 1.6 : 0.95), -MOVE_W, MOVE_W);
         const cz = s.z + Math.floor(i / cols) * 1.1 + (Math.random() - 0.5) * 0.3;
         m.root.position.set(cx, 0, cz);
         ents.push({
-          type: 'enemy', kind: s.kind, x: cx, z: cz, hp: s.hp, max: s.hp, m, obj: m.root, r: m.radius, active: false,
+          type: 'enemy', kind: s.kind, x: cx, z: cz, hp: s.hp, max: s.hp, m, obj: m.root, r: m.radius * 0.65, active: false,
           // 구간이 오를수록 적이 빠르고 아프게 문다
           spd: (s.kind === 'robot' ? 6.5 : s.kind === 'brute' ? 2.6 : 3.3) * (1 + Math.min(phase - 1, 8) * 0.06),
           dmg: Math.round((s.kind === 'brute' ? 26 : s.kind === 'robot' ? 14 : 10) * (1 + (phase - 1) * 0.2)),
@@ -750,19 +769,28 @@ function hurt(d, force = false) {
 }
 function killSwarm(m, byPlayer) {
   m.dead = true;
-  particles.emit(V(m.x, 0.5, m.z), { n: 5, color: '#9a95a6', speed: 4, up: 3, size: 0.12, life: 0.45 });
+  particles.emit(V(m.x, 0.3, m.z), { n: 2, color: Math.random() < 0.4 ? '#e8343f' : '#9a95a6', speed: 3, up: 2.5, size: 0.08, life: 0.4 });
   sfx.kill();
   if (!byPlayer) return;
   addScore(5);
-  if (Math.random() < 0.25) dropCoin(V(m.x, 0.8, m.z));
+  if (Math.random() < 0.05 && coins.length < 60) dropCoin(V(m.x, 0.6, m.z));
 }
 let crowdDmg = 0, crowdT = 0;
+let swarmQueue = [];
+// 빽빽한 생쥐 강 (조금씩 흐트러지게)
+function spawnRiver(s) {
+  const gap = 0.38;
+  for (let zz = 0; zz < s.depth; zz += gap) for (let x = s.x0; x <= s.x1; x += gap) {
+    swarm.add(x + (Math.random() - 0.5) * 0.16, s.z + zz + (Math.random() - 0.5) * 0.16, s.hp, s.spd);
+  }
+}
 function die() {
   state = 'dead'; stateT = 0; hero.mode = 'dead'; music.stop(); sfx.lose(); buzz([120, 60, 200]);
 }
 
 // 발사체 이동과 충돌
 function updateShots(dt) {
+  swarm.buildGrid(heroZ - 2, heroZ + stats.range + 8);
   for (const k in shotPools) {
     const pool = shotPools[k], it = pool.items;
     for (let i = it.length - 1; i >= 0; i--) {
@@ -785,7 +813,7 @@ function updateShots(dt) {
           if (Math.abs(b.p.x - e.x) < e.hw + HIT_R * 0.7 && b.p.z > e.z - e.hd - 0.3 && z0 < e.z + e.hd) { hit = e; break; }
         } else if (e.type === 'gates' && !e.done) {
           if (z0 <= e.z && b.p.z >= e.z) {
-            const s = b.p.x < 0 ? 0 : 1, side = e.sides[s];
+            const side = e.sides.find((sd) => Math.abs(b.p.x - sd.x) < sd.w / 2);
             if (side && side.shoot) { e.hitSide = side; hit = e; break; }
           }
         }
@@ -796,20 +824,17 @@ function updateShots(dt) {
       // 생쥐 떼: 남은 데미지만큼 뚫고 지나가며 여러 마리를 쓰러뜨린다
       let spent = false;
       if (!hit) {
-        const sl = swarm.list;
-        for (let j = 0; j < sl.length; j++) {
-          const m = sl[j];
-          if (m.dead) continue;
-          const dx = b.p.x - m.x, dz = b.p.z - m.z, r = m.r + HIT_R * 0.8;
-          if (dx * dx + dz * dz >= r * r) continue;
-          if (b.splash) { explode(b.p.clone(), b.splash, b.dmg * 0.6, false, b.soft); spent = true; break; }
-          m.flash = 1;
-          const take = Math.min(m.hp, b.dmg);
-          m.hp -= b.dmg; b.dmg -= take;
-          if (m.hp <= 0) killSwarm(m, true); else sfx.hit();
-          b.pierce = (b.pierce || 0) + 1;
-          if (b.dmg <= 0.01 || b.pierce > 5) spent = true;
-          break;
+        const m = swarm.hitAt(b.p.x, b.p.z, HIT_R * 0.7);
+        if (m) {
+          if (b.splash) { explode(b.p.clone(), b.splash, b.dmg * 0.6, false, b.soft); spent = true; }
+          else {
+            m.flash = 1;
+            const take = Math.min(m.hp, b.dmg);
+            m.hp -= b.dmg; b.dmg -= take;
+            if (m.hp <= 0) killSwarm(m, true); else sfx.hit();
+            b.pierce = (b.pierce || 0) + 1;
+            if (b.dmg <= 0.01 || b.pierce > 10) spent = true;
+          }
         }
       }
       if (spent) {
@@ -886,7 +911,7 @@ function update(dt) {
   if (boss && state !== 'menu') boss.model.update(dt, heroX);
   if (ride) ride.m.update(dt, state === 'play' ? speed : 0);
   updateShots(dt);
-  swarm.render(dt);
+  swarm.render(dt, heroZ - 4, heroZ + 102);
   updateSpeedLines(dt);
   // 발밑 먼지
   if (state === 'play' && (dustT -= dt) <= 0) {
@@ -915,7 +940,7 @@ function updateWorld(dt, frozen) {
         e.z -= e.spd * dt;
         if (e.kind !== 'robot') e.x += clamp(hx - e.x, -1, 1) * dt * (e.kind === 'brute' ? 0.6 : 1.1);
         e.obj.position.set(e.x, 0, e.z);
-        const dx = e.x - hx, dz = e.z - hz, r = e.r + 0.5;
+        const dx = e.x - hx, dz = e.z - hz, r = e.r + 0.35;
         if (ride && dx * dx + dz * dz < (e.r + ride.m.width * 0.45) ** 2) {
           // 탈것으로 들이받으면 적은 쓰러지고 장갑만 조금 깎인다
           hurt(Math.round(e.dmg * 0.6));
@@ -933,7 +958,7 @@ function updateWorld(dt, frozen) {
     } else if (e.type === 'gates') {
       if (!e.done && hz >= e.z) {
         e.done = true;
-        const s = hx < 0 ? 0 : 1, side = e.sides[s];
+        const side = e.sides.find((sd) => Math.abs(hx - sd.x) < sd.w / 2 + 0.15);
         if (side) applyGate(side);
       }
       if (e.done) {
@@ -943,16 +968,16 @@ function updateWorld(dt, frozen) {
       }
     } else if (e.type === 'crate') {
       e.m.icon.rotation.y += dt * 2;
-      e.m.icon.position.y = 3 + Math.sin(time * 3) * 0.15;
+      e.m.icon.position.y = 2.6 + Math.sin(time * 3) * 0.15;
       e.m.flash.update(dt);
-      if (Math.abs(e.z - hz) < 1.1 && Math.abs(e.x - hx) < 1.2) breakObj(e, false);
+      if (Math.abs(e.z - hz) < 0.9 && Math.abs(e.x - hx) < 0.95) breakObj(e, false);
     } else if (e.type === 'wall') {
       e.m.flash.update(dt);
       if (Math.abs(e.z - hz) < 0.7 && hx > e.x0 - 0.3 && hx < e.x1 + 0.3) { hurt(40 + phase * 5); breakObj(e, false); }
     } else if (e.type === 'barrel') {
       e.m.flash.update(dt);
       const dx = e.x - hx, dz = e.z - hz;
-      if (dx * dx + dz * dz < 0.9) breakObj(e, false);
+      if (dx * dx + dz * dz < 0.55) breakObj(e, false);
     } else if (e.type === 'ride') {
       e.pk.vehicle.root.rotation.y += dt * 1.3;
       e.pk.vehicle.update(dt, 0);
@@ -970,7 +995,7 @@ function updateWorld(dt, frozen) {
     } else if (e.type === 'fish') {
       e.obj.rotation.y += dt * 3; e.obj.position.y = 1 + Math.sin(time * 4) * 0.15;
       const dx = e.x - hx, dz = e.z - hz;
-      if (dx * dx + dz * dz < 1.2) {
+      if (dx * dx + dz * dz < 0.9) {
         const heal = Math.round(hpMax * 0.25);
         hp = Math.min(hpMax, hp + heal);
         if (ride) ride.armor = Math.min(ride.max, ride.armor + Math.round(ride.max * 0.3));
@@ -983,20 +1008,28 @@ function updateWorld(dt, frozen) {
   }
   if (Math.random() < 0.02) ents = ents.filter((e) => !e.dead);
   // 생쥐 떼: 주인공 쪽으로 몰려오고, 닿으면 부딪힌 만큼 한꺼번에 아프다
-  const rr = ride ? ride.m.width * 0.45 : 0.45, sDmg = 2 + phase;
+  // 한 마리당 데미지는 작지만, 강을 그냥 뚫고 가면 수십 마리에 부딪혀서 아프고 느려진다
+  if (swarmQueue.length) {
+    swarmQueue.sort((a, b) => a.z - b.z);
+    while (swarmQueue.length && swarmQueue[0].z - hz < 105) { swarm.prune(); spawnRiver(swarmQueue.shift()); }
+  }
+  const rr = ride ? ride.m.width * 0.45 : 0.3, sDmg = 0.3 + phase * 0.1;
   for (const m of swarm.list) {
     if (m.dead) continue;
     if (m.z < hz - 3) { m.dead = true; continue; }
-    if (!m.active && m.z - hz < 34) m.active = true;
+    if (!m.active && m.z - hz < 40) m.active = true;
     if (!m.active || frozen) continue;
     m.z -= m.spd * dt;
-    m.x += clamp(hx - m.x, -1, 1) * dt * 0.35;
+    m.x += clamp(hx - m.x, -1, 1) * dt * 0.12;
     const dx = m.x - hx, dz = m.z - hz, r = m.r + rr;
-    if (dx * dx + dz * dz < r * r) { crowdDmg += ride ? sDmg * 0.5 : sDmg; killSwarm(m, !!ride); }
+    if (dx * dx + dz * dz < r * r) {
+      crowdDmg += ride ? sDmg * 0.5 : sDmg; killSwarm(m, !!ride);
+      if (state === 'play') speed = Math.max(runSpeed() * 0.45, speed * (ride ? 0.995 : 0.985));
+    }
   }
   if (Math.random() < 0.05) swarm.prune();
   crowdT -= dt;
-  if (crowdDmg > 0 && crowdT <= 0) { hurt(Math.round(crowdDmg), true); crowdDmg = 0; crowdT = 0.25; }
+  if (crowdDmg >= 1 && crowdT <= 0) { const d = Math.floor(crowdDmg); hurt(d, true); crowdDmg -= d; crowdT = 0.25; }
 }
 
 function applyGate(side) {
@@ -1096,18 +1129,19 @@ function updateCoins(dt) {
 function updateCamera(dt) {
   let pos, look;
   if (state === 'menu') {
-    pos = V(0, 2.0, 5.2); look = V(0, -0.35, 0);
+    pos = V(0, 1.25, 3.3); look = V(0, -0.15, 0);
   } else {
-    const r = 6.3 * camDist, h = 4.6 * camDist;
-    const behind = V(heroX * 0.6, h, heroZ - r);
-    const ahead = V(heroX * 0.75, 1.1, heroZ + 6.5);
+    // 높은 곳에서 길 앞쪽을 길게 내려다본다 (광고처럼 생쥐 강이 한눈에)
+    const r = 5.4 * camDist, h = 5.4 * camDist;
+    const behind = V(heroX * 0.55, h, heroZ - r);
+    const ahead = V(heroX * 0.7, 0, heroZ + 9);
     if (state === 'boss' || state === 'win') { behind.y += 1.4; behind.z -= 1.4; ahead.z += 3; ahead.y = 2; }
     if (ride) { behind.y += ride.def.camUp; behind.z -= ride.def.camUp * 0.6; ahead.y += ride.def.camUp * 0.4; }
     if (state === 'intro') {
       const a = introT * introT * (3 - 2 * introT) * Math.PI;
-      const rr = lerp(5.2, r, introT), hh = lerp(2.0, h, introT);
+      const rr = lerp(3.3, r, introT), hh = lerp(1.25, h, introT);
       pos = V(Math.sin(a) * (rr * 0.6 + 2), hh + Math.sin(a) * 1.5, Math.cos(a) * rr);
-      look = V(0, lerp(-0.35, 1.1, introT), lerp(0, 6.5, introT * introT));
+      look = V(0, lerp(-0.15, 0, introT), lerp(0, 9, introT * introT));
       camPos.copy(pos); camLook.copy(look);
     } else { pos = behind; look = ahead; }
   }

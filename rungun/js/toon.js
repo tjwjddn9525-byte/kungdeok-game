@@ -21,7 +21,7 @@ export function toon(color, opts = {}) {
 }
 
 // 외곽선: 법선 방향으로 부풀린 뒷면을 어둡게 그린다 (안개 지원)
-export const FOG = { color: new THREE.Color(0xcfe9ff), near: 34, far: 70 };
+export const FOG = { color: new THREE.Color(0xcfe9ff), near: 45, far: 100 }; // 멀리까지 보여서 생쥐 강이 길게 보이게
 function outlineMaterial(thickness, color) {
   return new THREE.ShaderMaterial({
     uniforms: {
