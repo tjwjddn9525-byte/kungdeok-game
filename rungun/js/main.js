@@ -8,10 +8,12 @@ import { createMouse, createRobot, createBoss, createBossGlb, createGateHalf, cr
 import { InstPool, Particles, createMuzzleFlash, Rings } from './fx.js';
 import { initAudio, sfx, audio, music } from './audio.js';
 import { VEHICLES, vehicleFor, createVehiclePickup } from './vehicles.js';
+import { Swarm } from './swarm.js';
 
 const RW = 4;           // 도로 반폭
 const MOVE_W = 3.4;     // 주인공이 움직일 수 있는 폭
-const RUN_SPEED = 8; // 구간이 오를수록 빨라진다 (runSpeed())
+const RUN_SPEED = 11; // 구간이 오를수록 빨라진다 (runSpeed())
+const SP = 1.35; // 빨라진 만큼 장애물 사이 간격도 벌린다
 // 지금은 3D 모델이 있는 쿵만 플레이 (노덕 모델이 생기면 'nodeok'을 다시 넣는다)
 const PLAYABLE = ['kung'];
 const HERO_SCALE = 1.4;
@@ -56,14 +58,14 @@ sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
 
 const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 600);
-let camDist = 1;
+let camDist = 1, baseFov = 60;
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false);
   const asp = w / h;
   const want = Math.tan(THREE.MathUtils.degToRad(30)) / asp; // 가로로 보여야 할 폭
   const vfov = clamp(THREE.MathUtils.radToDeg(2 * Math.atan(want)), 50, 76);
-  camera.fov = vfov; camera.aspect = asp;
+  camera.fov = baseFov = vfov; camera.aspect = asp;
   camDist = clamp(want / Math.tan(THREE.MathUtils.degToRad(vfov / 2)), 1, 1.25);
   camera.updateProjectionMatrix();
 }
@@ -92,8 +94,28 @@ const shotPools = {};
 for (const k of ['water', 'laser', 'yarn', 'leaf', 'rocket', 'shell', 'missile']) {
   shotPools[k] = new InstPool(scene, shotGeometry(k), new THREE.MeshBasicMaterial({ color: SHOT_COLOR[k] }), 160);
 }
+const swarm = new Swarm(scene);
 const muzzle = createMuzzleFlash();
 scene.add(muzzle);
+// 속도선: 달릴 때 양옆으로 휙휙 지나가는 흰 줄
+const SPEED_LINES = 46;
+const speedLines = new InstPool(scene, new THREE.BoxGeometry(0.06, 0.06, 1), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, depthWrite: false }), SPEED_LINES);
+speedLines.mesh.renderOrder = 7;
+function updateSpeedLines(dt) {
+  const it = speedLines.items, on = state === 'play' && speed > RUN_SPEED * 0.6;
+  if (on) while (it.length < SPEED_LINES) {
+    const side = Math.random() < 0.5 ? -1 : 1;
+    it.push({ p: V(heroX * 0.5 + side * (2.2 + Math.random() * 6), 0.4 + Math.random() * 4.5, heroZ + 8 + Math.random() * 40), sz: 2 + Math.random() * 3, s: 1, k: 0.9 + Math.random() * 0.8 });
+  }
+  for (let i = it.length - 1; i >= 0; i--) {
+    const l = it[i];
+    l.p.z -= speed * l.k * dt; // 주인공보다 더 빨리 뒤로 흘러간다
+    if (l.p.z < heroZ - 4 || !on) { it[i] = it[it.length - 1]; it.pop(); }
+  }
+  speedLines.mesh.material.opacity = clamp((speed - RUN_SPEED * 0.5) / RUN_SPEED * 1.4, 0, 0.7);
+  speedLines.flush();
+}
+let dustT = 0;
 const dustGeo = new THREE.IcosahedronGeometry(0.55, 1);
 const dustMat = new THREE.MeshToonMaterial({ color: '#8d827a' });
 const markGeo = new THREE.RingGeometry(0.8, 1.05, 32).rotateX(-Math.PI / 2);
@@ -124,7 +146,7 @@ const score = () => Math.floor(heroZ) + bonusScore;
 let hp = 100, hpMax = 100, invuln = 0, shake = 0, fireT = 0, muzzleT = 0;
 let runCoins = 0, stateT = 0, introT = 0, time = 0, bossAtk = 2;
 let ride = null; // 타고 있는 탈것 { def, m, armor, max, fireT }
-const stats = { tier: 0, dmg: 1, rate: 1, range: 16 };
+const stats = { tier: 0, dmg: 1, rate: 1, range: 20 };
 const camPos = V(0, 2, 5), camLook = V(0, 0.8, 0);
 
 function catDmgMul() { return (1 + 0.15 * save.up.dmg) * (hero && hero.kind === 'nodeok' ? 1.3 : 1); }
@@ -144,13 +166,13 @@ function gateText(g) {
   return g.stat === 'range' ? `${STAT_NAME.range} ${sign}${v}` : `${STAT_NAME[g.stat]} ${sign}${v}%`;
 }
 
-const runSpeed = () => RUN_SPEED + Math.min(phase - 1, 6) * 0.6;
+const runSpeed = () => RUN_SPEED + Math.min(phase - 1, 8) * 0.5;
 function genSegment(lv) {
   const rnd = mulberry(runSeed + lv * 7919);
   const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
   // 구간이 오를수록 가파르게 (강화를 많이 해도 언젠가는 막히게)
   const diff = 0.95 + lv * 0.2 + lv * lv * 0.03;
-  const L = 230 + Math.min(lv, 8) * 10;
+  const L = (230 + Math.min(lv, 8) * 10) * SP;
   // 탈것을 탄 뒤로는 탈것 화력 일부(부서질 수도 있으니 절반)를 더해서 적 체력을 정한다
   const dps = () => weaponDps(exp.tier, exp.dmg, exp.rate) * (1 + exp.ride);
   const rideDef = vehicleFor(lv);
@@ -163,25 +185,28 @@ function genSegment(lv) {
     return { stat, v: stat === 'range' ? ri(2, 4) : ri(2, 6) * 5 };
   };
   const badStat = () => { const stat = rnd() < 0.5 ? 'dmg' : 'rate'; return { stat, v: -ri(2, 4) * 5 }; };
+  // 생쥐 떼: 한두 발에 쓰러지지만 엄청 많이 몰려온다
+  const swarmN = (base) => Math.min(90, Math.round(base * (1 + lv * 0.35)));
+  const swarm = (z, x, w, n) => specs.push({ type: 'swarm', z, x, w, n, hp: Math.max(1, +(dps() * 0.045 * diff).toFixed(1)) });
   const applyExp = (g) => { if (g.stat === 'dmg') exp.dmg *= 1 + g.v / 100; else if (g.stat === 'rate') exp.rate *= 1 + g.v / 100; };
   while (z < L - 16) {
     if (z >= rideAt) {
       rideAt = Infinity;
       const x = rnd() < 0.5 ? -2 : 2;
       specs.push({ type: 'ride', z: z + 4, x, def: rideDef });
-      specs.push({ type: 'wave', z: z + 9, x: -x, n: ri(3, 5), kind: 'mouse', hp: Math.max(5, Math.round(dps() * 0.2 * diff)) });
       exp.ride = rideDef.share * 0.5;
-      z += 28; last = 'ride';
+      swarm(z + 14, -x * 0.6, 2.2, swarmN(14));
+      z += 28 * SP; last = 'ride';
       continue;
     }
     if (ci < crateAt.length && z >= crateAt[ci]) {
       ci++;
       const x = rnd() < 0.5 ? -2 : 2;
-      specs.push({ type: 'crate', z, x, hp: Math.round(dps() * 1.5 * diff + 10), tier: exp.tier + 1 });
-      // 상자 반대편엔 쥐 몇 마리
-      specs.push({ type: 'wave', z: z + 4, x: -x, n: ri(2, 3), kind: 'mouse', hp: Math.max(5, Math.round(dps() * 0.2 * diff)) });
+      specs.push({ type: 'crate', z, x, hp: Math.round(dps() * 1.1 * diff + 10), tier: exp.tier + 1 });
+      // 상자 반대편엔 생쥐 떼
+      swarm(z + 4, -x, 1.6, swarmN(8));
       if (exp.tier >= 4) exp.dmg *= 1.2; else exp.tier++;
-      z += 24; last = 'crate';
+      z += 24 * SP; last = 'crate';
       continue;
     }
     let r = rnd();
@@ -202,25 +227,25 @@ function genSegment(lv) {
       specs.push({ type: 'gates', z, sides: rnd() < 0.5 ? [s, o] : [o, s] });
       applyExp({ stat, v: 15 });
     } else if (type === 'wave') {
-      const n = Math.min(18, 4 + Math.floor(lv * 1.2) + ri(0, 3));
-      specs.push({ type: 'wave', z: z + 6, x: (rnd() - 0.5) * 2, n, kind: 'mouse', hp: Math.max(5, Math.round(d * 0.2 * diff)) });
-      if (rnd() < Math.min(0.85, 0.3 + lv * 0.12)) specs.push({ type: 'wave', z: z + 12, x: (rnd() - 0.5) * 3, n: lv >= 4 && rnd() < 0.5 ? 2 : 1, kind: 'brute', hp: Math.round(d * 0.9 * diff) });
-      if (lv >= 2 && rnd() < Math.min(0.8, 0.3 + lv * 0.1)) specs.push({ type: 'wave', z: z + 16, x: 0, n: ri(2, 3 + Math.floor(lv / 3)), kind: 'robot', hp: Math.round(d * 0.32 * diff) });
+      // 길 전체를 덮는 큰 생쥐 떼
+      swarm(z + 6, (rnd() - 0.5) * 1.5, 3.2, swarmN(ri(22, 32)));
+      if (rnd() < Math.min(0.85, 0.3 + lv * 0.12)) specs.push({ type: 'wave', z: z + 18, x: (rnd() - 0.5) * 3, n: lv >= 4 && rnd() < 0.5 ? 2 : 1, kind: 'brute', hp: Math.round(d * 0.9 * diff) });
+      if (lv >= 2 && rnd() < Math.min(0.8, 0.3 + lv * 0.1)) specs.push({ type: 'wave', z: z + 22, x: 0, n: ri(2, 3 + Math.floor(lv / 3)), kind: 'robot', hp: Math.round(d * 0.32 * diff) });
     } else if (type === 'wall') {
       if (rnd() < 0.65) {
         const left = rnd() < 0.5;
-        specs.push({ type: 'wall', z, x0: left ? -RW : 0, x1: left ? 0 : RW, hp: Math.round(d * (1.2 + rnd() * 1.2) * diff + 10) });
-        specs.push({ type: 'wave', z: z + 5, x: left ? 2 : -2, n: ri(2, 4), kind: 'mouse', hp: Math.max(5, Math.round(d * 0.2 * diff)) });
+        specs.push({ type: 'wall', z, x0: left ? -RW : 0, x1: left ? 0 : RW, hp: Math.round(d * (0.9 + rnd() * 0.9) * diff + 10) });
+        swarm(z + 6, left ? 2 : -2, 1.6, swarmN(10));
       } else {
-        specs.push({ type: 'wall', z, x0: -RW, x1: RW, hp: Math.round(d * 1.3 * diff + 10) });
+        specs.push({ type: 'wall', z, x0: -RW, x1: RW, hp: Math.round(d * 1.0 * diff + 10) });
       }
     } else {
       const n = ri(2, 4);
       for (let i = 0; i < n; i++) specs.push({ type: 'barrel', z: z + rnd() * 3, x: (rnd() - 0.5) * 6.4, hp: Math.max(4, Math.round(d * 0.25)) });
-      specs.push({ type: 'wave', z: z + 5, x: 0, n: ri(4, 7), kind: 'mouse', hp: Math.max(5, Math.round(d * 0.2 * diff)) });
+      swarm(z + 6, 0, 3.2, swarmN(ri(16, 24))); // 드럼통을 쏘면 떼가 한꺼번에 날아간다
     }
     if (rnd() < 0.12) specs.push({ type: 'fish', z: z + 11, x: rnd() < 0.5 ? -2.3 : 2.3 });
-    z += 20 + rnd() * 7;
+    z += (20 + rnd() * 7) * SP;
   }
   // 보스 체력: 게이트를 잘 골랐을 때 화력의 80% 기준
   const mult = exp.dmg * exp.rate * 0.8;
@@ -246,6 +271,7 @@ function clearLevel() {
   if (boss) { scene.remove(boss.model.root); disposeTree(boss.model.root); boss = null; }
   dismount(false);
   for (const k in shotPools) shotPools[k].clear();
+  swarm.clear();
   particles.pool.clear(); rings.clear();
 }
 
@@ -301,6 +327,14 @@ function spawnSegment(z0) {
       m.group.position.set(s.x, 0, s.z); m.label.set(s.hp);
       ents.push({ type: 'barrel', x: s.x, z: s.z, hp: s.hp, max: s.hp, m, obj: m.group, hw: 0.5, hd: 0.5 });
       scene.add(m.group);
+    } else if (s.type === 'swarm') {
+      // 줄 맞춰 선 생쥐 떼 (조금씩 흐트러지게)
+      const cols = Math.max(2, Math.floor((s.w * 2) / 0.78) + 1);
+      for (let i = 0; i < s.n; i++) {
+        const c = i % cols, row = Math.floor(i / cols);
+        const x = clamp(s.x - s.w + (c / (cols - 1)) * s.w * 2 + (Math.random() - 0.5) * 0.3, -MOVE_W - 0.2, MOVE_W + 0.2);
+        swarm.add(x, s.z + row * 0.85 + (Math.random() - 0.5) * 0.4, s.hp);
+      }
     } else if (s.type === 'ride') {
       const pk = createVehiclePickup(s.def);
       pk.group.position.set(s.x, 0, s.z);
@@ -350,10 +384,10 @@ function setHero(kind) {
 }
 const calcHpMax = () => Math.round(100 * (1 + 0.15 * save.up.hp) * (hero.kind === 'nodeok' ? 1.2 : 1));
 function resetRun() {
-  stats.tier = 0; stats.dmg = 1; stats.rate = 1; stats.range = 16;
+  stats.tier = 0; stats.dmg = 1; stats.rate = 1; stats.range = 20;
   hpMax = calcHpMax();
   dismount(false);
-  hp = hpMax; invuln = 0; runCoins = 0; bonusScore = 0; heroZ = 0; heroX = 0; targetX = 0; speed = 0; fireT = 0; bossAtk = 2.5;
+  hp = hpMax; invuln = 0; runCoins = 0; bonusScore = 0; heroZ = 0; heroX = 0; targetX = 0; speed = 0; fireT = 0; bossAtk = 2.5; crowdDmg = 0;
   hero.setWeapon(buildWeapon(0));
   hero.root.position.set(0, 0, 0); hero.root.rotation.set(0, 0, 0);
 }
@@ -466,6 +500,12 @@ function aimAngle(m) {
     if (Math.abs(tx - heroX) > (e.type === 'wall' ? 0.01 : AIM_LANE)) continue;
     best = tx; bestZ = dz;
   }
+  for (const m of swarm.list) {
+    if (m.dead) continue;
+    const dz = m.z - heroZ;
+    if (dz < 0.5 || dz > stats.range || dz >= bestZ || Math.abs(m.x - heroX) > AIM_LANE) continue;
+    best = m.x; bestZ = dz;
+  }
   if (state === 'boss' && boss && boss.hp > 0) { best = boss.x; bestZ = boss.z - heroZ; }
   if (best === null) return Math.atan2(heroX - m.x, 7);
   return clamp(Math.atan2(best - m.x, Math.max(1, heroZ + bestZ - m.z)), -AIM_MAX, AIM_MAX);
@@ -566,6 +606,11 @@ function explode(p, radius, dmg, hurtHero = true, soft = false) {
     const dx = e.x - p.x, dz = e.z - p.z;
     if (dx * dx + dz * dz < radius * radius) damage(e, dmg, V(e.x, 0.6, e.z));
   }
+  for (const m of swarm.list) {
+    if (m.dead) continue;
+    const dx = m.x - p.x, dz = m.z - p.z;
+    if (dx * dx + dz * dz < radius * radius) { m.hp -= dmg; m.flash = 1; if (m.hp <= 0) killSwarm(m, true); }
+  }
   if (hurtHero) {
     const dx = heroX - p.x, dz = heroZ - p.z;
     if (dx * dx + dz * dz < 2.2 * 2.2) hurt(25);
@@ -641,6 +686,13 @@ function pickTarget(p) {
     const d = dz + Math.abs(e.x - p.x) * 1.5;
     if (d < bd) { bd = d; best = e; }
   }
+  for (const m of swarm.list) {
+    if (m.dead) continue;
+    const dz = m.z - p.z;
+    if (dz < 1 || dz > stats.range + 6) continue;
+    const d = dz + Math.abs(m.x - p.x) * 1.5 + 3; // 큰 적을 먼저
+    if (d < bd) { bd = d; best = m; }
+  }
   return best;
 }
 function steerShot(b, dt) {
@@ -679,22 +731,32 @@ function fireRide(dt) {
   sfx.ride(d.shot);
 }
 
-function hurt(d) {
-  if (invuln > 0 || state === 'dead' || state === 'win') return;
+// force: 생쥐 떼처럼 한꺼번에 맞을 때 (무적 시간을 무시하고, 만들지도 않는다)
+function hurt(d, force = false) {
+  if ((invuln > 0 && !force) || state === 'dead' || state === 'win') return;
   if (ride) {
     // 탈것을 타고 있으면 장갑이 대신 맞는다
-    ride.armor -= d; invuln = 0.3; shake = Math.max(shake, 0.35);
+    ride.armor -= d; if (!force) invuln = 0.3; shake = Math.max(shake, 0.35);
     ride.m.flash.hit(); sfx.hurt(); buzz(50);
     popup(`-${d}`, '#8fd0ff', V(heroX, 3, heroZ));
     if (ride.armor <= 0) dismount(true);
     return;
   }
-  hp -= d; invuln = 0.35; shake = Math.max(shake, 0.5);
+  hp -= d; if (!force) invuln = 0.35; shake = Math.max(shake, 0.5);
   hero.hit(); sfx.hurt(); buzz(90); freeze(0.06);
   popup(`-${d}`, '#ff5a6e', V(heroX, 2, heroZ));
   $('vignette').classList.remove('hit'); void $('vignette').offsetWidth; $('vignette').classList.add('hit');
   if (hp <= 0) { hp = 0; die(); }
 }
+function killSwarm(m, byPlayer) {
+  m.dead = true;
+  particles.emit(V(m.x, 0.5, m.z), { n: 5, color: '#9a95a6', speed: 4, up: 3, size: 0.12, life: 0.45 });
+  sfx.kill();
+  if (!byPlayer) return;
+  addScore(5);
+  if (Math.random() < 0.25) dropCoin(V(m.x, 0.8, m.z));
+}
+let crowdDmg = 0, crowdT = 0;
 function die() {
   state = 'dead'; stateT = 0; hero.mode = 'dead'; music.stop(); sfx.lose(); buzz([120, 60, 200]);
 }
@@ -731,7 +793,29 @@ function updateShots(dt) {
       if (!hit && state === 'boss' && boss.hp > 0) {
         if (Math.abs(b.p.x - boss.x) < boss.model.width * 0.62 + HIT_R && b.p.z > boss.z - 1.5) hit = { type: 'boss' };
       }
-      if (hit) {
+      // 생쥐 떼: 남은 데미지만큼 뚫고 지나가며 여러 마리를 쓰러뜨린다
+      let spent = false;
+      if (!hit) {
+        const sl = swarm.list;
+        for (let j = 0; j < sl.length; j++) {
+          const m = sl[j];
+          if (m.dead) continue;
+          const dx = b.p.x - m.x, dz = b.p.z - m.z, r = m.r + HIT_R * 0.8;
+          if (dx * dx + dz * dz >= r * r) continue;
+          if (b.splash) { explode(b.p.clone(), b.splash, b.dmg * 0.6, false, b.soft); spent = true; break; }
+          m.flash = 1;
+          const take = Math.min(m.hp, b.dmg);
+          m.hp -= b.dmg; b.dmg -= take;
+          if (m.hp <= 0) killSwarm(m, true); else sfx.hit();
+          b.pierce = (b.pierce || 0) + 1;
+          if (b.dmg <= 0.01 || b.pierce > 5) spent = true;
+          break;
+        }
+      }
+      if (spent) {
+        particles.emit(b.p.clone(), { n: 2, color: SHOT_COLOR[b.kind], speed: 2.5, up: 2, size: 0.08, life: 0.25 });
+        it[i] = it[it.length - 1]; it.pop();
+      } else if (hit) {
         if (b.splash) explode(b.p.clone(), b.splash, b.dmg * 0.6, false, b.soft);
         if (hit.type === 'boss') { boss.hp -= b.dmg; addDmg(boss, b.dmg, V(boss.x, 4.5, boss.z - 1.5)); damage(hit, 0, b.p); }
         else damage(hit, b.dmg, b.p.clone());
@@ -802,6 +886,13 @@ function update(dt) {
   if (boss && state !== 'menu') boss.model.update(dt, heroX);
   if (ride) ride.m.update(dt, state === 'play' ? speed : 0);
   updateShots(dt);
+  swarm.render(dt);
+  updateSpeedLines(dt);
+  // 발밑 먼지
+  if (state === 'play' && (dustT -= dt) <= 0) {
+    dustT = 0.05;
+    particles.emit(V(heroX + (Math.random() - 0.5) * (ride ? 1.6 : 0.5), 0.12, heroZ - 0.4), { n: 1, color: '#efe9f6', speed: 1.2, up: 1.2, size: ride ? 0.24 : 0.16, life: 0.45, grav: 0, drag: 3 });
+  }
   particles.update(dt);
   rings.update(dt);
   updateCoins(dt);
@@ -891,13 +982,28 @@ function updateWorld(dt, frozen) {
     }
   }
   if (Math.random() < 0.02) ents = ents.filter((e) => !e.dead);
+  // 생쥐 떼: 주인공 쪽으로 몰려오고, 닿으면 부딪힌 만큼 한꺼번에 아프다
+  const rr = ride ? ride.m.width * 0.45 : 0.45, sDmg = 2 + phase;
+  for (const m of swarm.list) {
+    if (m.dead) continue;
+    if (m.z < hz - 3) { m.dead = true; continue; }
+    if (!m.active && m.z - hz < 34) m.active = true;
+    if (!m.active || frozen) continue;
+    m.z -= m.spd * dt;
+    m.x += clamp(hx - m.x, -1, 1) * dt * 0.35;
+    const dx = m.x - hx, dz = m.z - hz, r = m.r + rr;
+    if (dx * dx + dz * dz < r * r) { crowdDmg += ride ? sDmg * 0.5 : sDmg; killSwarm(m, !!ride); }
+  }
+  if (Math.random() < 0.05) swarm.prune();
+  crowdT -= dt;
+  if (crowdDmg > 0 && crowdT <= 0) { hurt(Math.round(crowdDmg), true); crowdDmg = 0; crowdT = 0.25; }
 }
 
 function applyGate(side) {
   const good = side.v >= 0;
   if (side.stat === 'dmg') stats.dmg = Math.max(0.2, stats.dmg * (1 + side.v / 100));
   else if (side.stat === 'rate') stats.rate = Math.max(0.2, stats.rate * (1 + side.v / 100));
-  else stats.range = clamp(stats.range + side.v, 8, 30);
+  else stats.range = clamp(stats.range + side.v, 10, 34);
   popup(gateText(side), good ? '#8fd0ff' : '#ff7a8a', V(heroX, 2.4, heroZ), true);
   if (good) { sfx.good(); rings.add(V(heroX, 0.1, heroZ), { color: '#8fd0ff', size: 2.2 }); } else { sfx.bad(); shake = Math.max(shake, 0.2); }
 }
@@ -1009,6 +1115,9 @@ function updateCamera(dt) {
     const k = Math.min(1, dt * (state === 'menu' ? 3 : 6));
     camPos.lerp(pos, k); camLook.lerp(look, k);
   }
+  // 빨리 달릴수록 화면이 넓어지며 속도감을 준다
+  const fovT = baseFov + (state === 'play' ? clamp(speed / RUN_SPEED, 0, 1.5) * 7 : 0);
+  if (Math.abs(camera.fov - fovT) > 0.02) { camera.fov += (fovT - camera.fov) * Math.min(1, dt * 3); camera.updateProjectionMatrix(); }
   camera.position.copy(camPos);
   if (shake > 0) camera.position.add(V((Math.random() - 0.5) * shake * 0.5, (Math.random() - 0.5) * shake * 0.4, 0));
   camera.lookAt(camLook);
@@ -1185,6 +1294,7 @@ function frame(now) {
 // 자동 플레이 검증용 훅
 window.__rg = {
   step: (dt) => update(dt),
+  swarm,
   get: () => ({ state, heroX, heroZ, hp, hpMax, len, ents, stats, boss, runCoins, ride, phase, score: score(), bossKills, segZ0, stateT, paused, hitStop }),
   setTarget: (x) => { targetX = clamp(x, -MOVE_W, MOVE_W); },
   hurt: (d) => { invuln = 0; hurt(d); },
