@@ -53,6 +53,9 @@ export const sfx = {
   coin() { if (gate('coin', 45)) { tone(988, 0.05, 'square', 0.03); tone(1319, 0.08, 'square', 0.03, 1, 0.05); } },
   heal() { [659, 784, 988].forEach((f, i) => tone(f, 0.12, 'sine', 0.06, 1, i * 0.07)); },
   throwDust() { tone(180, 0.35, 'sawtooth', 0.04, 2.2); },
+  charge() { tone(300, 0.7, 'sawtooth', 0.035, 3); },
+  laser() { if (gate('laser', 80)) { tone(1400, 0.35, 'sawtooth', 0.05, 0.2); noise(0.3, 0.08, 3000); } },
+  summon() { [220, 262, 330].forEach((f, i) => tone(f, 0.16, 'square', 0.05, 0.8, i * 0.08)); },
   win() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, 0.18, 'square', 0.06, 1, i * 0.11)); },
   ride(kind) {
     if (!gate('ride', 70)) return;

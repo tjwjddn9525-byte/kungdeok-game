@@ -1,14 +1,16 @@
 // 쿵덕 런앤건: 고양이 한 마리를 골라 달리며 무기를 키우고 청소기 대마왕을 물리친다
 import * as THREE from 'three';
-import { FOG } from './toon.js';
+import { FOG, Label } from './toon.js';
 import { createCat, CATS } from './cat.js';
 import { loadGlbCat, buildGlbCat } from './glbcat.js';
 import { WEAPONS, buildWeapon, shotGeometry, SHOT_COLOR } from './weapons.js';
-import { createMouse, createRobot, createBoss, createBossGlb, createGateHalf, createCrate, createWall, createBarrel, createFish, createCoin, buildWorld, createCloud, WORLD_TAIL } from './models.js';
+import { createMouse, createRobot, createBoss, createBossGlb, createMouseKing, createDrone, createGateHalf, createCrate, createWall, createBarrel, createFish, createCoin, buildWorld, createCloud, WORLD_TAIL } from './models.js';
 import { InstPool, Particles, createMuzzleFlash, Rings } from './fx.js';
 import { initAudio, sfx, audio, music } from './audio.js';
 import { VEHICLES, vehicleFor, createVehiclePickup } from './vehicles.js';
 import { Swarm } from './swarm.js';
+import { Army, ARMY_MAX, ALLY_DPS } from './army.js';
+import { initRank, rankState, renderRank, submitScore, renameMine, getName, setName, myRank } from './rank.js';
 
 const RW = 4;           // 도로 반폭
 const MOVE_W = 3.4;     // 주인공이 움직일 수 있는 폭
@@ -95,6 +97,13 @@ for (const k of ['water', 'laser', 'yarn', 'leaf', 'rocket', 'shell', 'missile']
   shotPools[k] = new InstPool(scene, shotGeometry(k), new THREE.MeshBasicMaterial({ color: SHOT_COLOR[k] }), 160);
 }
 const swarm = new Swarm(scene);
+// 아군 고양이 부대와 그 총알, 머리 위 숫자
+const army = new Army(scene);
+SHOT_COLOR.ally = '#7fd4ff';
+shotPools.ally = new InstPool(scene, new THREE.SphereGeometry(0.09, 6, 4), new THREE.MeshBasicMaterial({ color: SHOT_COLOR.ally }), 400);
+const armyLabel = new Label({ w: 256, h: 128, size: 92, color: '#bfe6ff', stroke: '#123a8a' });
+const armyTag = armyLabel.sprite(1.3, 0.65);
+armyTag.renderOrder = 8; armyTag.visible = false; scene.add(armyTag);
 const muzzle = createMuzzleFlash();
 scene.add(muzzle);
 // 속도선: 달릴 때 양옆으로 휙휙 지나가는 흰 줄
@@ -157,10 +166,14 @@ function weaponDps(tier, dmg, rate) {
 }
 
 // ---------- 레벨 만들기 ----------
-const STAT_NAME = { dmg: '공격', rate: '연사', range: '사거리' };
-const STAT_LONG = { dmg: '공격력', rate: '연사 속도', range: '사거리' };
-function valText(g) { const v = Math.round(g.v); return `${v >= 0 ? '+' : ''}${v}${g.stat === 'range' ? '' : '%'}`; }
+const STAT_NAME = { dmg: '공격', rate: '연사', range: '사거리', army: '병사' };
+const STAT_LONG = { dmg: '공격력', rate: '연사 속도', range: '사거리', army: '병사' };
+function valText(g) {
+  if (g.mul) return `×${g.mul}`;
+  const v = Math.round(g.v); return `${v >= 0 ? '+' : ''}${v}${g.stat === 'range' || g.stat === 'army' ? '' : '%'}`;
+}
 function gateText(g) {
+  if (g.stat === 'army') return `병사 ${valText(g)}`;
   const v = Math.round(g.v);
   const sign = v >= 0 ? '+' : '';
   return g.stat === 'range' ? `${STAT_NAME.range} ${sign}${v}` : `${STAT_NAME[g.stat]} ${sign}${v}%`;
@@ -175,7 +188,10 @@ function genSegment(lv) {
   const diff = 0.95 + lv * 0.2 + lv * lv * 0.03;
   const L = (230 + Math.min(lv, 8) * 10) * SP;
   // 탈것을 탄 뒤로는 탈것 화력 일부(부서질 수도 있으니 절반)를 더해서 적 체력을 정한다
-  const dps = () => weaponDps(exp.tier, exp.dmg, exp.rate) * (1 + exp.ride);
+  // 병사는 강을 건너며 꽤 잃으니 예상 병사 수의 일부만 넣는다
+  exp.army = Math.min(ARMY_MAX, exp.army * 0.5);
+  const armyMul = () => 1 + Math.min(exp.army, 160) * ALLY_DPS * 0.6;
+  const dps = () => weaponDps(exp.tier, exp.dmg, exp.rate) * (1 + exp.ride) * armyMul();
   const rideDef = vehicleFor(lv);
   let rideAt = rideDef ? L * 0.27 : Infinity;
   const specs = [];
@@ -186,11 +202,20 @@ function genSegment(lv) {
     return { stat, v: stat === 'range' ? ri(2, 4) : ri(2, 6) * 5 };
   };
   const badStat = () => { const stat = rnd() < 0.5 ? 'dmg' : 'rate'; return { stat, v: -ri(2, 4) * 5 }; };
-  const applyExp = (g) => { if (g.stat === 'dmg') exp.dmg *= 1 + g.v / 100; else if (g.stat === 'rate') exp.rate *= 1 + g.v / 100; };
+  const applyExp = (g) => {
+    if (g.stat === 'dmg') exp.dmg *= 1 + g.v / 100;
+    else if (g.stat === 'rate') exp.rate *= 1 + g.v / 100;
+    else if (g.stat === 'army') exp.army = g.mul ? exp.army * 1.6 + 3 : exp.army + g.v;
+  };
+  // 병사 게이트: +N, 가끔 ×2 / 나쁜 쪽은 -N
+  const armySide = (good) => good
+    ? (lv >= 2 && rnd() < 0.2 ? { stat: 'army', mul: 2, v: 2 } : { stat: 'army', v: ri(4, 9) + lv * 2 })
+    : { stat: 'army', v: -(ri(4, 8) + lv * 2) };
   // 게이트 하나 (길 곳곳에 따로따로 선다). 노란 띠 게이트는 쏠수록 숫자가 오른다
   const gate = (gz, x, w, kind) => {
     let side;
     if (kind === 'shoot') { const stat = rnd() < 0.5 ? 'dmg' : 'rate'; side = { stat, v: -ri(3, 7) * 5, shoot: true, step: Math.max(1, dps() * 0.05), prog: 0 }; }
+    else if (rnd() < 0.42) side = armySide(kind === 'good');
     else side = kind === 'good' ? goodStat() : badStat();
     specs.push({ type: 'gates', z: gz, sides: [{ ...side, x, w }] });
     return side;
@@ -200,6 +225,12 @@ function genSegment(lv) {
   const river = (rz, x0, x1, depth, spd = 1.6) => specs.push({ type: 'swarm', z: rz, x0, x1, depth, hp: mouseHp(), spd });
   const riverDepth = () => Math.min(40, 9 + lv * 3 + ri(0, 8));
   const LANES = { left: [-3.7, -0.5], mid: [-1.7, 1.7], right: [0.5, 3.7] };
+  // 구간 시작마다 병사 게이트 하나 (처음엔 부대가 없으니 꼭 먹고 가게)
+  {
+    const g = { stat: 'army', v: 5 + lv * 2 };
+    specs.push({ type: 'gates', z: 11, sides: [{ ...g, x: rnd() < 0.5 ? -1.6 : 1.6, w: 2.6 }] });
+    applyExp(g);
+  }
   while (z < L - 16) {
     if (z >= rideAt) {
       rideAt = Infinity;
@@ -272,8 +303,8 @@ function genSegment(lv) {
   }
   // 보스 체력: 게이트를 잘 골랐을 때 화력의 80% 기준
   const mult = exp.dmg * exp.rate * 0.8;
-  const bossHp = Math.round(weaponDps(exp.tier, 1, 1) * mult * (7 + lv * 1.1) * diff * (rideDef ? 1 + rideDef.share * 0.8 : 1));
-  return { L, specs, bossHp, diff, rnd };
+  const bossHp = Math.round(weaponDps(exp.tier, 1, 1) * mult * (7 + lv * 1.1) * diff * (rideDef ? 1 + rideDef.share * 0.8 : 1) * (1 + (armyMul() - 1) * 0.7));
+  return { L, specs, bossHp, diff, rnd, minionHp: mouseHp() };
 }
 
 // ---------- 생성 / 정리 ----------
@@ -285,8 +316,7 @@ function disposeTree(o) {
 function clearLevel() {
   for (const e of ents) { scene.remove(e.obj); disposeTree(e.obj); }
   ents = [];
-  for (const d of dusts) { scene.remove(d.mesh, d.mark); }
-  dusts = [];
+  clearBossFx();
   for (const c of coins) scene.remove(c.mesh);
   coins = [];
   for (const w of worlds) { scene.remove(w); disposeTree(w); }
@@ -294,7 +324,7 @@ function clearLevel() {
   if (boss) { scene.remove(boss.model.root); disposeTree(boss.model.root); boss = null; }
   dismount(false);
   for (const k in shotPools) shotPools[k].clear();
-  swarm.clear(); swarmQueue = [];
+  swarm.clear(); swarmQueue = []; army.clear(); armyTag.visible = false;
   particles.pool.clear(); rings.clear();
 }
 
@@ -303,7 +333,7 @@ function newRun() {
   clearLevel();
   phase = 1; bonusScore = 0; bossKills = 0;
   runSeed = (Math.random() * 1e9) | 0;
-  exp = { tier: 0, dmg: 1, rate: 1, ride: 0 };
+  exp = { tier: 0, dmg: 1, rate: 1, ride: 0, army: 0 };
   spawnSegment(0);
 }
 // z0부터 구간 하나를 붙인다 (길, 장애물, 끝의 보스)
@@ -321,7 +351,7 @@ function spawnSegment(z0) {
       const halves = s.sides.map((side) => {
         const h = createGateHalf(side.w);
         h.group.position.x = side.x;
-        h.setStyle(side.v >= 0, !!side.shoot);
+        h.setStyle(side.v >= 0, !!side.shoot, side.stat === 'army');
         h.label.lines(STAT_LONG[side.stat], valText(side));
         obj.add(h.group);
         return h;
@@ -380,9 +410,14 @@ function spawnSegment(z0) {
       }
     }
   }
-  const bm = GLB.boss ? createBossGlb(GLB.boss, GLB_OPTS.boss) : createBoss();
-  bm.root.scale.setScalar(1.25);
-  boss = { model: bm, x: 0, z: len + 20, hp: lv.bossHp, max: lv.bossHp, dmg: 18 + phase * 5 };
+  // 보스는 구간마다 돌아가며 나온다: 청소기 대마왕 → 생쥐 왕 → 레이저 드론
+  makeBoss(BOSS_KINDS[(phase - 1) % BOSS_KINDS.length], lv.bossHp, lv.minionHp);
+}
+function makeBoss(kind, hp, minionHp) {
+  if (boss) { scene.remove(boss.model.root); disposeTree(boss.model.root); }
+  const bm = kind === 'king' ? createMouseKing() : kind === 'drone' ? createDrone() : GLB.boss ? createBossGlb(GLB.boss, GLB_OPTS.boss) : createBoss();
+  bm.root.scale.setScalar(kind === 'vacuum' ? 1.25 : kind === 'drone' ? 1.3 : 1.1);
+  boss = { kind, ...BOSS_INFO[kind], model: bm, x: 0, z: len + 20, hp, max: hp, dmg: 18 + phase * 5, minionHp, atkN: 0 };
   bm.root.position.set(0, 0, boss.z);
   scene.add(bm.root);
 }
@@ -564,7 +599,7 @@ function damage(e, d, at) {
     const steps = Math.floor(side.prog / side.step);
     if (steps > 0) {
       side.prog -= steps * side.step;
-      side.v = Math.min(side.stat === 'range' ? 8 : 60, side.v + steps);
+      side.v = Math.min(side.stat === 'range' ? 8 : 30, side.v + steps);
       const h = e.halves[e.sides.indexOf(side)];
       h.label.lines(STAT_LONG[side.stat], valText(side)); h.setStyle(side.v >= 0, true);
     }
@@ -790,7 +825,7 @@ function die() {
 
 // 발사체 이동과 충돌
 function updateShots(dt) {
-  swarm.buildGrid(heroZ - 2, heroZ + stats.range + 8);
+  swarm.buildGrid(heroZ - 6, heroZ + stats.range + 8);
   for (const k in shotPools) {
     const pool = shotPools[k], it = pool.items;
     for (let i = it.length - 1; i >= 0; i--) {
@@ -811,7 +846,7 @@ function updateShots(dt) {
           if (dx * dx + dz * dz < r * r) { hit = e; break; }
         } else if (e.type === 'crate' || e.type === 'wall' || e.type === 'barrel') {
           if (Math.abs(b.p.x - e.x) < e.hw + HIT_R * 0.7 && b.p.z > e.z - e.hd - 0.3 && z0 < e.z + e.hd) { hit = e; break; }
-        } else if (e.type === 'gates' && !e.done) {
+        } else if (e.type === 'gates' && !e.done && b.kind !== 'ally') { // 병사 총알은 게이트 숫자를 올리지 못한다
           if (z0 <= e.z && b.p.z >= e.z) {
             const side = e.sides.find((sd) => Math.abs(b.p.x - sd.x) < sd.w / 2);
             if (side && side.shoot) { e.hitSide = side; hit = e; break; }
@@ -892,11 +927,15 @@ function update(dt) {
       ride.m.root.rotation.z = hero.root.rotation.z;
       fireRide(dt);
     }
+    army.update(dt, heroX, heroZ, -RW + 0.2, RW - 0.2, state === 'play');
+    armyFire(dt);
     updateWorld(dt);
+    armyCollide();
     if (state === 'play' && heroZ >= len) {
       state = 'boss'; stateT = 0; hero.mode = 'idle'; speed = 0; music.play('boss');
-      $('bossbar').hidden = false;
-      toast('청소기 대마왕!', '먼지 덩어리를 피하면서 쏘세요');
+      $('bossbar').hidden = false; $('bossName').textContent = boss.name;
+      bossAtk = 2.2;
+      toast(`${boss.name}!`, boss.hint);
     }
     if (state === 'boss') updateBoss(dt);
   } else if (state === 'dead') {
@@ -912,6 +951,8 @@ function update(dt) {
   if (ride) ride.m.update(dt, state === 'play' ? speed : 0);
   updateShots(dt);
   swarm.render(dt, heroZ - 4, heroZ + 102);
+  army.render(state === 'play');
+  updateArmyTag();
   updateSpeedLines(dt);
   // 발밑 먼지
   if (state === 'play' && (dustT -= dt) <= 0) {
@@ -1032,8 +1073,90 @@ function updateWorld(dt, frozen) {
   if (crowdDmg >= 1 && crowdT <= 0) { const d = Math.floor(crowdDmg); hurt(d, true); crowdDmg -= d; crowdT = 0.25; }
 }
 
+// ---------- 아군 부대 ----------
+let armyAcc = 0;
+function armyFire(dt) {
+  const n = army.count;
+  if (!n) { armyAcc = 0; return; }
+  // 총알 수는 초당 120발까지만, 대신 한 발이 세진다 (폰에서도 가볍게)
+  const sps = Math.min(n * 2.5, 120);
+  const heroDps = weaponDps(stats.tier, stats.dmg * catDmgMul(), stats.rate * catRateMul());
+  const dmg = heroDps * ALLY_DPS * n / sps;
+  armyAcc += dt * sps;
+  let k = 0;
+  const bossOn = state === 'boss' && boss && boss.hp > 0;
+  while (armyAcc >= 1 && k++ < 12) {
+    armyAcc -= 1;
+    const s = army.list[(Math.random() * n) | 0];
+    if (s.y > 0.2) continue;
+    const a = bossOn ? clamp(Math.atan2(boss.x - s.x, Math.max(2, boss.z - s.z)), -0.5, 0.5) : (Math.random() - 0.5) * 0.04;
+    shotPools.ally.add({ p: V(s.x + 0.08, 0.42, s.z + 0.3), v: V(Math.sin(a) * 24, 0, Math.cos(a) * 24), dmg, life: stats.range / 24, kind: 'ally', ry: a, rx: 0, s: 1 });
+  }
+  if (armyAcc > 2) armyAcc = 0;
+}
+// 병사가 생쥐/적/벽에 닿으면 같이 쓰러진다 (부대가 앞에서 막아 준다)
+function armyCollide() {
+  if (!army.count) return;
+  const heroDps = weaponDps(stats.tier, stats.dmg * catDmgMul(), stats.rate * catRateMul());
+  let lost = 0;
+  for (const s of army.list) {
+    if (s.dead || s.y > 0.3) continue;
+    const m = swarm.hitAt(s.x, s.z, 0.1);
+    if (m) { killSwarm(m, false); s.dead = true; lost++; continue; }
+    for (const e of ents) {
+      if (e.dead) continue;
+      if (e.type === 'enemy' && e.active) {
+        const dx = e.x - s.x, dz = e.z - s.z, r = e.r + 0.15;
+        if (dx * dx + dz * dz < r * r) { s.dead = true; lost++; damage(e, Math.max(heroDps * 0.4, e.max * 0.06), V(e.x, 0.6, e.z)); break; }
+      } else if (e.type === 'wall') {
+        if (Math.abs(e.z - s.z) < 0.45 && s.x > e.x0 - 0.1 && s.x < e.x1 + 0.1) { s.dead = true; lost++; break; }
+      }
+    }
+  }
+  if (lost) {
+    for (const s of army.list) if (s.dead) particles.emit(V(s.x, 0.3, s.z), { n: 2, color: Math.random() < 0.5 ? '#f2a341' : '#2f7bff', speed: 3, up: 3, size: 0.08, life: 0.4 });
+    army.prune();
+  }
+}
+// 보스 공격 같은 폭발: 반경 안 병사 일부가 쓰러진다 (재빨리 피하는 녀석도 있다)
+function armyBlast(x, z, r) {
+  let lost = 0;
+  for (const s of army.list) {
+    const dx = s.x - x, dz = s.z - z;
+    if (dx * dx + dz * dz < r * r && Math.random() < 0.4) { s.dead = true; lost++; particles.emit(V(s.x, 0.3, s.z), { n: 3, color: '#f2a341', speed: 4, up: 4, size: 0.09, life: 0.5 }); }
+  }
+  if (lost) army.prune();
+}
+function applyArmyGate(side) {
+  const before = army.count;
+  if (side.v >= 0) {
+    const n = side.mul ? Math.max(3, before * (side.mul - 1)) : side.v;
+    const got = army.add(n, heroX, heroZ + 0.5);
+    popup(got > 0 ? `병사 +${got}` : '부대 가득!', '#7dffb5', V(heroX, 2.4, heroZ), true);
+    sfx.good(); rings.add(V(heroX, 0.1, heroZ), { color: '#7dffb5', size: 2.6 });
+    particles.emit(V(heroX, 1.2, heroZ + 0.5), { n: 16, color: '#ffffff', speed: 4, up: 4, size: 0.12, life: 0.5 });
+  } else {
+    const gone = army.remove(-side.v);
+    for (const s of gone) particles.emit(V(s.x, 0.4, s.z), { n: 3, color: '#ff7a8a', speed: 3, up: 3, size: 0.1, life: 0.5 });
+    popup(`병사 -${gone.length || -side.v}`, '#ff7a8a', V(heroX, 2.4, heroZ), true);
+    sfx.bad(); shake = Math.max(shake, 0.2);
+  }
+}
+const _ac = V();
+function updateArmyTag() {
+  const c = state !== 'menu' && army.count ? army.center(_ac) : null;
+  armyTag.visible = !!c;
+  if (!c) return;
+  armyLabel.set(army.count);
+  // 부대 맨 뒤에 띄운다 (쿵 얼굴을 가리지 않게)
+  let zMin = Infinity;
+  for (const s of army.list) if (s.z < zMin) zMin = s.z;
+  armyTag.position.set(c.x, 0.75, zMin - 0.5);
+}
+
 function applyGate(side) {
   const good = side.v >= 0;
+  if (side.stat === 'army') { applyArmyGate(side); return; }
   if (side.stat === 'dmg') stats.dmg = Math.max(0.2, stats.dmg * (1 + side.v / 100));
   else if (side.stat === 'rate') stats.rate = Math.max(0.2, stats.rate * (1 + side.v / 100));
   else stats.range = clamp(stats.range + side.v, 10, 34);
@@ -1041,30 +1164,122 @@ function applyGate(side) {
   if (good) { sfx.good(); rings.add(V(heroX, 0.1, heroZ), { color: '#8fd0ff', size: 2.2 }); } else { sfx.bad(); shake = Math.max(shake, 0.2); }
 }
 
-function updateBoss(dt) {
-  // 보스가 다가와서 자리 잡기
-  const stopZ = heroZ + 9.5;
-  if (boss.z > stopZ) boss.z -= dt * 2.4;
-  boss.x += (clamp(heroX, -1.2, 1.2) - boss.x) * dt * 0.6;
-  boss.model.root.position.set(boss.x, 0, boss.z);
-  // 먼지 덩어리 던지기
-  bossAtk -= dt;
-  if (bossAtk <= 0 && boss.z <= stopZ + 2) {
-    const hpR = boss.hp / boss.max;
-    // 체력이 줄수록, 구간이 오를수록 먼지를 더 많이, 더 자주 던진다
-    const n = (hpR < 0.35 ? 3 : hpR < 0.7 ? 2 : 1) + (phase >= 3 ? 1 : 0);
-    bossAtk = Math.max(0.8, 2.2 - phase * 0.15) + (n - 1) * 0.25;
-    for (let i = 0; i < n; i++) {
-      const tx = clamp(heroX + (i - (n - 1) / 2) * 2.2 + (Math.random() - 0.5) * 0.6, -MOVE_W, MOVE_W);
-      const mesh = new THREE.Mesh(dustGeo, dustMat); mesh.castShadow = true;
-      const mark = new THREE.Mesh(markGeo, new THREE.MeshBasicMaterial({ color: '#ff3b5c', transparent: true, opacity: 0.8, depthWrite: false }));
-      mark.position.set(tx, 0.04, heroZ); mark.renderOrder = 3;
-      scene.add(mesh, mark);
-      dusts.push({ mesh, mark, from: V(boss.x - 1.6, 3.6, boss.z - 1.2), to: V(tx, 0, heroZ), t: -i * 0.12 });
-    }
-    sfx.throwDust();
-    boss.model.attack?.();
+// ---------- 보스 ----------
+const BOSS_KINDS = ['vacuum', 'king', 'drone'];
+const BOSS_INFO = {
+  vacuum: { name: '청소기 대마왕', hint: '먼지 덩어리를 피하면서 쏘세요', stop: 9.5 },
+  king: { name: '생쥐 왕', hint: '치즈 폭탄을 피하고 졸개를 막으세요', stop: 10 },
+  drone: { name: '레이저 드론', hint: '빨간 줄이 깜빡이면 옆 줄로 피하세요', stop: 11 },
+};
+const cheeseGeo = new THREE.CylinderGeometry(0.62, 0.62, 0.42, 3);
+const cheeseMat = new THREE.MeshToonMaterial({ color: '#ffc83d' });
+const unitPlane = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+const unitBox = new THREE.BoxGeometry(1, 1, 1);
+let lasers = [];
+function clearBossFx() {
+  for (const d of dusts) { scene.remove(d.mesh, d.mark); d.mark.material.dispose(); }
+  dusts = [];
+  for (const l of lasers) removeLaser(l);
+  lasers = [];
+}
+// 포물선으로 날아와 떨어지는 것 (먼지 덩어리, 치즈 폭탄). 바닥에 빨간 원으로 떨어질 곳을 알려 준다
+function throwBlob(tx, delay, geo, mat, r, from) {
+  const mesh = new THREE.Mesh(geo, mat); mesh.castShadow = true;
+  const mark = new THREE.Mesh(markGeo, new THREE.MeshBasicMaterial({ color: '#ff3b5c', transparent: true, opacity: 0.8, depthWrite: false }));
+  mark.position.set(tx, 0.04, heroZ); mark.renderOrder = 3;
+  scene.add(mesh, mark);
+  dusts.push({ mesh, mark, from, to: V(tx, 0, heroZ), t: -delay, r });
+}
+function attackDust(hpR) {
+  // 체력이 줄수록, 구간이 오를수록 먼지를 더 많이, 더 자주 던진다
+  const n = (hpR < 0.35 ? 3 : hpR < 0.7 ? 2 : 1) + (phase >= 3 ? 1 : 0);
+  bossAtk = Math.max(0.8, 2.2 - phase * 0.15) + (n - 1) * 0.25;
+  for (let i = 0; i < n; i++) {
+    const tx = clamp(heroX + (i - (n - 1) / 2) * 2.2 + (Math.random() - 0.5) * 0.6, -MOVE_W, MOVE_W);
+    throwBlob(tx, i * 0.12, dustGeo, dustMat, 1.05, V(boss.x - 1.6, 3.6, boss.z - 1.2));
   }
+  sfx.throwDust();
+}
+function attackKing(hpR) {
+  if (boss.atkN % 3 === 2) {
+    // 졸개 소환: 왕 앞에서 생쥐 떼가 쏟아져 나온다 (병사가 앞에서 막아 준다)
+    const n = Math.min(150, 40 + phase * 8), cols = 15;
+    for (let i = 0; i < n; i++) {
+      swarm.add(-3.5 + (i % cols) * 0.5 + (Math.random() - 0.5) * 0.12, boss.z - 1.8 - Math.floor(i / cols) * 0.45, boss.minionHp * 2.5, 2.6);
+    }
+    particles.emit(V(boss.x, 1, boss.z - 1.5), { n: 30, color: '#9a95a6', speed: 6, up: 4, size: 0.2, life: 0.7 });
+    popup('졸개 소환!', '#ff7a8a', V(boss.x, 4.5, boss.z - 1), true);
+    sfx.summon();
+    bossAtk = Math.max(1.8, 3.2 - phase * 0.1);
+    return;
+  }
+  // 치즈 폭탄: 먼지보다 크게 터진다
+  const n = (hpR < 0.5 ? 3 : 2) + (phase >= 5 ? 1 : 0);
+  bossAtk = Math.max(0.9, 2.3 - phase * 0.12) + (n - 1) * 0.2;
+  for (let i = 0; i < n; i++) {
+    const tx = clamp(heroX + (i - (n - 1) / 2) * 2.5 + (Math.random() - 0.5) * 0.8, -MOVE_W, MOVE_W);
+    throwBlob(tx, i * 0.15, cheeseGeo, cheeseMat, 1.35, V(boss.x + 1.4, 5.5, boss.z - 0.6));
+  }
+  sfx.throwDust();
+}
+const LANE_X = [-2.4, 0, 2.4], LANE_W = 2.5;
+function attackDrone(hpR) {
+  // 쿵이 있는 줄은 꼭 노린다. 체력이 반 아래면 줄 두 개 (한 줄은 늘 안전)
+  const near = LANE_X.reduce((a, b) => (Math.abs(b - heroX) < Math.abs(a - heroX) ? b : a));
+  const picks = [near];
+  if (hpR < 0.5 || phase >= 7) {
+    const others = LANE_X.filter((x) => x !== near);
+    picks.push(others[(Math.random() * others.length) | 0]);
+  }
+  const warn = Math.max(0.7, 1.15 - phase * 0.03);
+  const z0 = heroZ - 4, z1 = boss.z - 0.5;
+  for (const x of picks) {
+    const strip = new THREE.Mesh(unitPlane, new THREE.MeshBasicMaterial({ color: '#ff2a4a', transparent: true, opacity: 0.3, depthWrite: false }));
+    strip.scale.set(LANE_W - 0.2, 1, z1 - z0); strip.position.set(x, 0.05, (z0 + z1) / 2); strip.renderOrder = 3;
+    scene.add(strip);
+    lasers.push({ x, z0, z1, t: 0, warn, strip, beam: null, core: null, fireT: 0 });
+  }
+  sfx.charge();
+  bossAtk = warn + Math.max(0.8, 1.9 - phase * 0.1);
+}
+function removeLaser(l) {
+  for (const m of [l.strip, l.beam, l.core]) if (m) { scene.remove(m); m.material.dispose(); }
+}
+function updateLasers(dt) {
+  for (let i = lasers.length - 1; i >= 0; i--) {
+    const l = lasers[i];
+    l.t += dt;
+    if (!l.beam) {
+      // 깜빡임이 점점 빨라지다가 발사
+      l.strip.material.opacity = 0.18 + 0.32 * (0.5 + 0.5 * Math.sin(l.t * (10 + l.t * 30)));
+      if (l.t < l.warn) continue;
+      const len = l.z1 - l.z0;
+      l.beam = new THREE.Mesh(unitBox, new THREE.MeshBasicMaterial({ color: '#ff4d6d', transparent: true, opacity: 0.75, depthWrite: false }));
+      l.beam.scale.set(LANE_W * 0.7, 0.6, len); l.beam.position.set(l.x, 0.4, (l.z0 + l.z1) / 2); l.beam.renderOrder = 7;
+      l.core = new THREE.Mesh(unitBox, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9, depthWrite: false }));
+      l.core.scale.set(LANE_W * 0.25, 0.3, len); l.core.position.copy(l.beam.position); l.core.renderOrder = 8;
+      scene.add(l.beam, l.core);
+      l.strip.material.opacity = 0.6;
+      sfx.laser(); shake = Math.max(shake, 0.35);
+      if (Math.abs(heroX - l.x) < LANE_W / 2 - 0.15) hurt(Math.round(boss.dmg * 1.2));
+      armyStrip(l.x, LANE_W / 2);
+      for (let k = 0; k < 6; k++) particles.emit(V(l.x + (Math.random() - 0.5) * LANE_W * 0.6, 0.3, heroZ - 2 + Math.random() * 10), { n: 2, color: '#ff8aa0', speed: 3, up: 3, size: 0.12, life: 0.4 });
+    } else {
+      l.fireT += dt;
+      const k = 1 - l.fireT / 0.35;
+      l.beam.scale.x = LANE_W * 0.7 * Math.max(0.05, k); l.core.scale.x = LANE_W * 0.25 * Math.max(0.05, k);
+      l.strip.material.opacity = 0.6 * Math.max(0, k);
+      if (l.fireT >= 0.35) { removeLaser(l); lasers.splice(i, 1); }
+    }
+  }
+}
+// 레이저 줄 안의 병사는 쓰러진다
+function armyStrip(x, hw) {
+  let lost = 0;
+  for (const s of army.list) if (Math.abs(s.x - x) < hw && Math.random() < 0.5) { s.dead = true; lost++; particles.emit(V(s.x, 0.3, s.z), { n: 2, color: '#f2a341', speed: 3, up: 3, size: 0.09, life: 0.4 }); }
+  if (lost) army.prune();
+}
+function updateDusts(dt) {
   for (let i = dusts.length - 1; i >= 0; i--) {
     const d = dusts[i];
     d.t += dt / Math.max(0.8, 1.15 - phase * 0.04);
@@ -1072,16 +1287,37 @@ function updateBoss(dt) {
     d.mesh.position.lerpVectors(d.from, d.to, t);
     d.mesh.position.y = lerp(d.from.y, 0.5, t) + Math.sin(t * Math.PI) * 4;
     d.mesh.rotation.x += dt * 6;
-    d.mark.scale.setScalar(0.5 + t * 0.6);
+    d.mark.scale.setScalar((0.5 + t * 0.6) * d.r / 1.05);
     d.mark.material.opacity = 0.3 + t * 0.6;
     if (d.t >= 1) {
-      particles.emit(d.to.clone().setY(0.4), { n: 18, color: '#8d827a', speed: 5, up: 4, size: 0.22, life: 0.7 });
-      rings.add(d.to, { color: '#d8cfc6', size: 2 });
-      if (Math.abs(heroX - d.to.x) < 1.05) hurt(boss.dmg);
+      const cheese = d.mesh.geometry === cheeseGeo;
+      particles.emit(d.to.clone().setY(0.4), { n: 18, color: cheese ? '#ffc83d' : '#8d827a', speed: 5, up: 4, size: 0.22, life: 0.7 });
+      rings.add(d.to, { color: cheese ? '#ffe28a' : '#d8cfc6', size: d.r * 1.9 });
+      if (Math.abs(heroX - d.to.x) < d.r) hurt(boss.dmg);
+      armyBlast(d.to.x, d.to.z, d.r + 0.15);
       scene.remove(d.mesh, d.mark); d.mark.material.dispose();
       dusts.splice(i, 1);
     }
   }
+}
+
+function updateBoss(dt) {
+  // 보스가 다가와서 자리 잡기
+  const stopZ = heroZ + boss.stop;
+  if (boss.z > stopZ) boss.z -= dt * 2.4;
+  boss.x += (clamp(heroX, -1.2, 1.2) - boss.x) * dt * (boss.kind === 'drone' ? 0.9 : 0.6);
+  boss.model.root.position.set(boss.x, 0, boss.z);
+  bossAtk -= dt;
+  if (bossAtk <= 0 && boss.z <= stopZ + 2 && boss.hp > 0) {
+    const hpR = boss.hp / boss.max;
+    if (boss.kind === 'king') attackKing(hpR);
+    else if (boss.kind === 'drone') attackDrone(hpR);
+    else attackDust(hpR);
+    boss.atkN++;
+    boss.model.attack?.();
+  }
+  updateDusts(dt);
+  updateLasers(dt);
   if (boss.hp <= 0 && state === 'boss') {
     state = 'win'; stateT = 0; hero.mode = 'win'; music.stop(); sfx.win(); freeze(0.25); buzz([60, 40, 60, 40, 220]);
     for (let i = 0; i < 4; i++) setTimeout(() => explode(V(boss.x + (Math.random() - 0.5) * 3, 1 + Math.random() * 3, boss.z), 0, 0, false), i * 180);
@@ -1089,10 +1325,11 @@ function updateBoss(dt) {
     for (let i = 0; i < 12 + phase * 3; i++) dropCoin(V(boss.x + (Math.random() - 0.5) * 3, 2, boss.z - 2));
     const pts = 300 * phase;
     addScore(pts); bossKills++;
-    toast('보스 처치!', `+${pts.toLocaleString()}점`);
+    toast(`${boss.name} 처치!`, `+${pts.toLocaleString()}점`);
     persist();
-    for (const d of dusts) scene.remove(d.mesh, d.mark);
-    dusts = [];
+    clearBossFx();
+    // 소환된 졸개도 함께 사라진다
+    for (const m of swarm.list) if (!m.dead && m.z > heroZ) killSwarm(m, false);
   }
 }
 
@@ -1225,6 +1462,25 @@ function renderUps() {
     box.appendChild(b);
   }
 }
+// 친구 순위표 (아티팩트 링크로 열었을 때만)
+const NO_WRITE = '순위에 올리려면 링크 공유 권한이 \'참여\'(Contributor) 이상이어야 해요';
+function renderRanks() {
+  const r = rankState();
+  $('menuRank').hidden = !r.on; $('resRank').hidden = !r.on;
+  // 순위표가 보이면 메뉴가 길어지니, 고를 고양이가 하나뿐일 때는 고양이 카드를 숨겨 3D 쿵이 보이게
+  $('picks').hidden = $('pickLabel').hidden = r.on && PLAYABLE.length < 2;
+  if (!r.on) return;
+  renderRank($('menuRankList'), { limit: 3 });
+  renderRank($('resRankList'), { limit: 5 });
+  const rk = myRank();
+  $('resRankTitle').textContent = rk ? `친구 순위 · 나는 ${rk}위` : '친구 순위';
+  for (const id of ['menuRankNote', 'resRankNote']) { $(id).hidden = r.canWrite; $(id).textContent = NO_WRITE; }
+}
+$('nick').value = getName();
+$('nick').addEventListener('change', () => { $('nick').value = setName($('nick').value) || getName(); renameMine(); });
+$('nick').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') $('nick').blur(); });
+initRank(renderRanks).catch(() => {});
+
 function pickCat(k) {
   initAudio();
   if (save.cat !== k) { save.cat = k; persist(); menuCats[k].hop(); sfx.good(); }
@@ -1235,7 +1491,7 @@ function showMenu() {
   state = 'menu'; music.stop();
   setupMenuScene();
   $('menu').hidden = false; $('result').hidden = true; showHud(false); $('bossbar').hidden = true;
-  renderMenu();
+  renderMenu(); renderRanks();
 }
 function startGame(fromMenu) {
   initAudio();
@@ -1263,6 +1519,7 @@ function showResult() {
   const sc = score(), isBest = sc > save.bestScore;
   if (isBest) save.bestScore = sc;
   persist();
+  submitScore(sc, phase); renderRanks();
   $('resTitle').textContent = '게임 오버'; $('resTitle').className = 'res-title lose';
   $('resScore').textContent = sc.toLocaleString();
   $('resBest').textContent = isBest ? '최고 기록 달성!' : `최고 기록 ${save.bestScore.toLocaleString()}점`;
@@ -1308,7 +1565,7 @@ function setPaused(p) {
 $('pauseBtn').addEventListener('click', () => setPaused(true));
 $('resumeBtn').addEventListener('click', () => setPaused(false));
 $('restartBtn').addEventListener('click', () => { setPaused(false); startGame(false); });
-$('quitBtn').addEventListener('click', () => { setPaused(false); showMenu(); });
+$('quitBtn').addEventListener('click', () => { setPaused(false); submitScore(score(), phase); showMenu(); });
 // 다른 앱으로 나가거나 화면이 꺼지면 자동으로 멈춘다
 document.addEventListener('visibilitychange', () => { last = performance.now(); if (document.hidden) setPaused(true); });
 window.addEventListener('blur', () => setPaused(true));
@@ -1328,11 +1585,12 @@ function frame(now) {
 // 자동 플레이 검증용 훅
 window.__rg = {
   step: (dt) => update(dt),
-  swarm,
-  get: () => ({ state, heroX, heroZ, hp, hpMax, len, ents, stats, boss, runCoins, ride, phase, score: score(), bossKills, segZ0, stateT, paused, hitStop }),
+  swarm, army,
+  get: () => ({ state, heroX, heroZ, hp, hpMax, len, ents, stats, boss, runCoins, ride, phase, score: score(), bossKills, segZ0, stateT, paused, hitStop, army: army.count, exp }),
   setTarget: (x) => { targetX = clamp(x, -MOVE_W, MOVE_W); },
   hurt: (d) => { invuln = 0; hurt(d); },
   start: () => startGame(true),
+  forceBoss: (k) => { makeBoss(k, boss.max, boss.minionHp); heroZ = len - 0.3; },
   save,
 };
 

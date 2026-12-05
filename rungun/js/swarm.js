@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { toon, FOG } from './toon.js';
 
 // 부품 하나를 만들어 색을 칠하고 위치/크기를 굽는다
-function piece(geo, color, { s = [1, 1, 1], p = [0, 0, 0], r = [0, 0, 0] } = {}) {
+export function piece(geo, color, { s = [1, 1, 1], p = [0, 0, 0], r = [0, 0, 0] } = {}) {
   const g = geo.toNonIndexed();
   g.deleteAttribute('uv');
   g.scale(...s);
@@ -46,7 +46,7 @@ function mouseGeometry() {
 }
 
 // 인스턴스용 외곽선 (법선 방향으로 부풀린 뒷면)
-function instancedOutline(thickness) {
+export function instancedOutline(thickness) {
   return new THREE.ShaderMaterial({
     uniforms: { thickness: { value: thickness }, color: { value: new THREE.Color(0x2b1d1a) }, fogColor: { value: FOG.color }, fogNear: { value: FOG.near }, fogFar: { value: FOG.far } },
     vertexShader: `

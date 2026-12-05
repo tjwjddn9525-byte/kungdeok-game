@@ -191,6 +191,117 @@ export function createBoss() {
   };
 }
 
+// ---------- 보스 2: 생쥐 왕 (왕관, 망토, 홀) ----------
+export function createMouseKing() {
+  const mFur = unique('#8d889b'), mCape = unique('#d42a3c'), mGold = unique('#ffc928');
+  const fl = flasher([mFur, mCape, mGold], 0.35);
+  const root = new THREE.Group();
+  const rig = new THREE.Group(); root.add(rig);
+  const body = part(G.sphere(1, 22, 16), mFur, { thick: 0.04 }); body.scale.set(1.3, 1.45, 1.15); body.position.y = 1.6; rig.add(body);
+  const belly = new THREE.Mesh(G.sphere(1, 18, 12), toon('#ddd6e6')); belly.scale.set(0.9, 1.05, 0.5); belly.position.set(0, 1.5, 0.75); rig.add(belly);
+  for (const s of [-1, 1]) {
+    const foot = part(G.sphere(1, 12, 8), toon('#f39bb0'), { thick: 0.03 }); foot.scale.set(0.42, 0.22, 0.6); foot.position.set(s * 0.6, 0.18, 0.35); rig.add(foot);
+  }
+  // 망토
+  const cape = part(new THREE.CylinderGeometry(1.25, 1.75, 2.9, 20, 1, true, Math.PI * 0.62, Math.PI * 0.76), mCape, { thick: 0.03 });
+  cape.material.side = THREE.DoubleSide; cape.position.set(0, 1.75, -0.12); rig.add(cape);
+  const collar = part(G.torus(0.9, 0.2, 8, 20), toon('#ffffff'), { thick: 0.03 }); collar.rotation.x = Math.PI / 2; collar.position.y = 2.75; rig.add(collar);
+  // 머리
+  const head = new THREE.Group(); head.position.set(0, 3.45, 0.15); rig.add(head);
+  const skull = part(G.sphere(0.95, 22, 16), mFur, { thick: 0.04 }); head.add(skull);
+  for (const s of [-1, 1]) {
+    const ear = part(G.sphere(1, 16, 10), mFur, { thick: 0.03 }); ear.scale.set(0.62, 0.62, 0.16); ear.position.set(s * 0.95, 0.75, -0.1); head.add(ear);
+    const inner = new THREE.Mesh(G.sphere(1, 14, 8), toon('#f39bb0')); inner.scale.set(0.42, 0.42, 0.06); inner.position.set(s * 0.95, 0.75, 0.02); head.add(inner);
+    const eye = new THREE.Mesh(G.sphere(0.15, 12, 8), new THREE.MeshBasicMaterial({ color: '#ff1830' })); eye.position.set(s * 0.36, 0.12, 0.82); head.add(eye);
+    const brow = part(G.box(0.48, 0.12, 0.12), toon('#3a3448'), { thick: 0.02 }); brow.position.set(s * 0.36, 0.38, 0.84); brow.rotation.z = s * -0.4; head.add(brow);
+    for (const k of [-1, 1]) { const w = new THREE.Mesh(G.cyl(0.015, 0.015, 0.9, 4), toon('#2b2533')); w.rotation.z = Math.PI / 2 + k * 0.15; w.position.set(s * 0.55, -0.2 + k * 0.08, 1.0); head.add(w); }
+  }
+  const snout = part(G.cone(0.38, 0.7, 14), mFur, { thick: 0.03 }); snout.rotation.x = Math.PI / 2; snout.position.set(0, -0.15, 1.05); head.add(snout);
+  const nose = new THREE.Mesh(G.sphere(0.13, 10, 8), toon('#ff7d9a')); nose.position.set(0, -0.15, 1.42); head.add(nose);
+  // 왕관
+  const crown = new THREE.Group(); crown.position.set(0, 0.82, 0); crown.rotation.x = -0.12; head.add(crown);
+  const band = part(G.cyl(0.55, 0.6, 0.32, 18), mGold, { thick: 0.03 }); crown.add(band);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const spike = part(G.cone(0.13, 0.42, 6), mGold, { thick: 0.02 }); spike.position.set(Math.sin(a) * 0.5, 0.36, Math.cos(a) * 0.5); crown.add(spike);
+    const gem = new THREE.Mesh(G.sphere(0.07, 8, 6), toon(i % 2 ? '#3fd0ff' : '#ff3fa0')); gem.position.set(Math.sin(a) * 0.6, 0, Math.cos(a) * 0.6); crown.add(gem);
+  }
+  // 홀을 든 팔
+  const arm = new THREE.Group(); arm.position.set(1.15, 2.3, 0.3); rig.add(arm);
+  const fore = part(G.capsule(0.2, 0.9), mFur, { thick: 0.03 }); fore.position.y = 0.55; arm.add(fore);
+  const rod = part(G.cyl(0.07, 0.07, 2.2, 8), mGold, { thick: 0.02 }); rod.position.set(0.1, 1.2, 0.1); arm.add(rod);
+  const orb = part(G.sphere(0.32, 14, 10), toon('#ffdd55'), { thick: 0.03 }); orb.position.set(0.1, 2.35, 0.1); arm.add(orb);
+  const tail = part(G.cyl(0.06, 0.1, 2.2, 6), toon('#f39bb0'), { thick: 0.02 }); tail.rotation.x = -1.1; tail.position.set(0, 0.7, -1.4); rig.add(tail);
+  root.rotation.y = Math.PI;
+  let t = 0, atk = 0;
+  return {
+    root, flash: fl, width: 3.0,
+    attack() { atk = 1; },
+    update(dt, targetX) {
+      t += dt; fl.update(dt); atk = Math.max(0, atk - dt * 1.8);
+      rig.position.y = Math.abs(Math.sin(t * 2.6)) * 0.1;
+      head.rotation.z = Math.sin(t * 1.7) * 0.06;
+      head.rotation.y = THREE.MathUtils.clamp((targetX - root.position.x) * 0.08, -0.3, 0.3);
+      arm.rotation.z = -0.25 + Math.sin(t * 2) * 0.08 - Math.sin(atk * Math.PI) * 1.2;
+      arm.rotation.x = -Math.sin(atk * Math.PI) * 0.6;
+      cape.rotation.y = Math.sin(t * 2.3) * 0.06;
+      tail.rotation.z = Math.sin(t * 3) * 0.3;
+    },
+  };
+}
+
+// ---------- 보스 3: 레이저 드론 (공중에 떠서 줄 단위 레이저) ----------
+export function createDrone() {
+  const mBody = unique('#3d4457'), mTrim = unique('#ff3b5c'), mArm = unique('#5d667c');
+  const fl = flasher([mBody, mTrim, mArm], 0.4);
+  const root = new THREE.Group();
+  const hover = new THREE.Group(); hover.position.y = 3.0; root.add(hover);
+  const body = part(G.sphere(1, 24, 14), mBody, { thick: 0.04 }); body.scale.set(1.5, 0.75, 1.35); hover.add(body);
+  const trim = part(G.torus(1.42, 0.09, 6, 32), mTrim, { thick: 0.02 }); trim.rotation.x = Math.PI / 2; trim.scale.set(1.04, 0.94, 1); hover.add(trim);
+  const dome = part(new THREE.SphereGeometry(0.65, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), toon('#9fd8ff', { transparent: true, opacity: 0.8 }), { thick: 0.02 });
+  dome.position.y = 0.55; hover.add(dome);
+  // 큰 외눈 (충전하면 밝아진다)
+  const eyeRing = part(G.cyl(0.62, 0.62, 0.22, 24), toon('#e8ecf5'), { thick: 0.03 }); eyeRing.rotation.x = Math.PI / 2; eyeRing.position.set(0, -0.05, 1.22); hover.add(eyeRing);
+  const eyeMat = new THREE.MeshBasicMaterial({ color: '#ff2a3a' });
+  const eye = new THREE.Mesh(G.cyl(0.46, 0.46, 0.08, 24), eyeMat); eye.rotation.x = Math.PI / 2; eye.position.set(0, -0.05, 1.35); hover.add(eye);
+  const pupil = new THREE.Mesh(G.cyl(0.16, 0.16, 0.06, 16), new THREE.MeshBasicMaterial({ color: '#ffffff' })); pupil.rotation.x = Math.PI / 2; pupil.position.set(0, -0.05, 1.4); hover.add(pupil);
+  // 아래 레이저 포
+  const gun = part(G.cone(0.32, 0.7, 12), mArm, { thick: 0.03 }); gun.rotation.x = Math.PI; gun.position.set(0, -0.85, 0.5); hover.add(gun);
+  // 팔 4개와 프로펠러
+  const rotors = [];
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    const a = part(G.box(1.5, 0.16, 0.22), mArm, { thick: 0.02 }); a.position.set(sx * 1.35, 0.15, sz * 0.95); a.rotation.y = -sx * sz * 0.6; hover.add(a);
+    const hub = part(G.cyl(0.2, 0.24, 0.32, 12), mBody, { thick: 0.02 }); hub.position.set(sx * 1.95, 0.3, sz * 1.35); hover.add(hub);
+    const rotor = new THREE.Group(); rotor.position.set(sx * 1.95, 0.5, sz * 1.35); hover.add(rotor);
+    for (let i = 0; i < 2; i++) { const bl = new THREE.Mesh(G.box(1.5, 0.04, 0.16), toon('#d8dce6')); bl.rotation.y = i * Math.PI / 2; rotor.add(bl); }
+    const disc = new THREE.Mesh(G.cyl(0.78, 0.78, 0.02, 24), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.18, depthWrite: false })); rotor.add(disc);
+    rotors.push(rotor);
+  }
+  const ant = part(G.cyl(0.03, 0.03, 0.7, 6), mArm, { thick: 0.015 }); ant.position.set(0.4, 1.2, -0.3); hover.add(ant);
+  const tip = new THREE.Mesh(G.sphere(0.09, 8, 6), new THREE.MeshBasicMaterial({ color: '#ff3b5c' })); tip.position.set(0.4, 1.58, -0.3); hover.add(tip);
+  // 바닥 그림자
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(1.6, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.22, depthWrite: false }));
+  shadow.position.y = 0.03; root.add(shadow);
+  root.rotation.y = Math.PI;
+  let t = 0, charge = 0;
+  return {
+    root, flash: fl, width: 3.4,
+    attack() { charge = 1; },
+    update(dt, targetX) {
+      t += dt; fl.update(dt); charge = Math.max(0, charge - dt * 0.9);
+      hover.position.y = 3.0 + Math.sin(t * 2) * 0.25;
+      hover.rotation.z = Math.sin(t * 1.4) * 0.06 + THREE.MathUtils.clamp((targetX - root.position.x) * 0.05, -0.15, 0.15);
+      hover.rotation.x = Math.sin(t * 1.1) * 0.04 - charge * 0.15;
+      for (const r of rotors) r.rotation.y += dt * 30;
+      const k = 0.5 + 0.5 * Math.sin(t * (charge > 0 ? 40 : 4));
+      eyeMat.color.setRGB(1, 0.16 + (charge > 0 ? k * 0.7 : k * 0.1), 0.2 + (charge > 0 ? k * 0.6 : 0));
+      eye.scale.setScalar(1 + charge * 0.25 * k);
+      tip.visible = Math.sin(t * 6) > 0;
+      shadow.scale.setScalar(1 - (hover.position.y - 3) * 0.2);
+    },
+  };
+}
+
 // ---------- 게이트 (도로 절반) ----------
 export function createGateHalf(width) {
   const g = new THREE.Group();
@@ -208,9 +319,10 @@ export function createGateHalf(width) {
   const lp = label.plane(width - 0.35, (width - 0.35) * 0.586); lp.position.set(0, 1.4, -0.02); lp.rotation.y = Math.PI; g.add(lp);
   return {
     group: g, label,
-    setStyle(good, shootable) {
-      panelMat.color.set(good ? '#3b8bff' : '#ff4d5e');
-      postMat.color.set(good ? '#1f58c9' : '#b8262f');
+    // 병사 게이트(좋은 쪽)는 초록으로 따로 보이게
+    setStyle(good, shootable, army = false) {
+      panelMat.color.set(good ? (army ? '#2fd18a' : '#3b8bff') : '#ff4d5e');
+      postMat.color.set(good ? (army ? '#17945a' : '#1f58c9') : '#b8262f');
       stripe.visible = shootable;
     },
     fade(a) { panelMat.opacity = 0.42 * a; lp.material.opacity = a; },
