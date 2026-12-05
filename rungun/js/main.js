@@ -1532,6 +1532,11 @@ function renderMissions() {
   const nd = ds.filter((d) => d.done && !d.claimed).length, na = as.filter((a) => a.done).length;
   $('badgeDaily').hidden = !nd; $('badgeDaily').textContent = nd;
   $('badgeAch').hidden = !na; $('badgeAch').textContent = na;
+  // 모두 받기: 오늘의 미션과 업적(여러 단계가 밀려 있으면 그것까지) 보상 합계
+  const total = ds.filter((d) => d.done && !d.claimed).reduce((a, d) => a + d.coin, 0) + pendingAchCoins();
+  $('claimAll').hidden = !(nd + na);
+  $('claimAll').innerHTML = `모두 받기<small>${COIN_SVG}${total.toLocaleString()}</small>`;
+  $('claimAll').setAttribute('aria-label', `미션과 업적 보상 모두 받기, 코인 ${total}개`);
   $('tabDaily').setAttribute('aria-selected', String(missionTab === 'daily'));
   $('tabAch').setAttribute('aria-selected', String(missionTab === 'ach'));
   if (missionTab === 'daily') {
@@ -1542,6 +1547,23 @@ function renderMissions() {
     as.forEach((a) => box.appendChild(missionItem({ title: a.name, sub: a.all ? '모든 단계 완료!' : a.text, stars: [a.stars, a.total], prog: a.all ? a.n : a.prog, n: a.n, coin: a.coin, done: a.done, claimed: false, all: a.all, onClaim: () => claimAch(a.id) })));
   }
 }
+// 업적은 한 번에 여러 단계를 넘었을 수 있어서 단계마다 보상을 더한다
+function pendingAchCoins() {
+  let sum = 0;
+  for (const a of achList()) if (a.done) sum += a.pendingCoins;
+  return sum;
+}
+function claimAllRewards() {
+  let got = 0;
+  dailyList().forEach((d) => { if (d.done && !d.claimed) got += claimDaily(d.i); });
+  for (const a of achList()) { let c; while ((c = claimAch(a.id))) got += c; }
+  if (!got) return;
+  save.coins += got; persist(); sfx.upgrade(); buzz(30);
+  popupAt($('claimAll'), `+${got.toLocaleString()}`);
+  renderMissions(); renderMissionBadge(); renderMenu();
+  $('missionClose').focus({ preventScroll: true });
+}
+$('claimAll').addEventListener('click', claimAllRewards);
 function openMissions(open) {
   $('missions').hidden = !open; $('menu').hidden = open;
   if (open) {

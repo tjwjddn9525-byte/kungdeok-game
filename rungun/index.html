@@ -189,6 +189,10 @@
   .mi .claim.ready small { color: var(--plum); }
   .mi .claim:disabled { cursor: default; }
   .mi.got { opacity: .6; }
+  .claim-all { background: var(--gold); color: var(--plum); box-shadow: 0 5px 0 var(--gold-dk); font-size: 20px; padding: 10px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .claim-all:active { box-shadow: 0 2px 0 var(--gold-dk); }
+  .claim-all small { font-family: var(--ui); font-size: 15px; display: flex; align-items: center; gap: 4px; }
+  .claim-all svg { width: 16px; height: 16px; }
   .ihelp { font-size: 16px; line-height: 1.55; text-align: left; background: var(--plum-2); border-radius: 14px; padding: 12px 14px; }
   .ihelp b { color: var(--gold); font-weight: 400; }
   .ihelp ol { margin: 6px 0 0; padding-left: 1.3em; }
@@ -307,6 +311,7 @@
       </div>
       <div class="res-sub" id="missionSub"></div>
       <div class="mlist" id="mlist" role="tabpanel"></div>
+      <button class="btn claim-all" id="claimAll" type="button" hidden></button>
       <button class="btn alt" id="missionClose" type="button">닫기</button>
     </div>
   </div>

@@ -100,7 +100,8 @@ export function achList() {
     const reached = stepOf(a), claimed = s.ach[a.id] || 0;
     const next = Math.min(claimed, a.steps.length - 1); // 보상을 받을 (또는 다음) 단계
     const all = claimed >= a.steps.length;
-    return { id: a.id, name: a.name, stars: claimed, total: a.steps.length, text: a.text(a.steps[next]), prog: Math.min(a.val(s), a.steps[next]), n: a.steps[next], coin: a.coin[next], done: reached > claimed, all };
+    const pendingCoins = a.coin.slice(claimed, reached).reduce((x, y) => x + y, 0);
+    return { id: a.id, name: a.name, stars: claimed, total: a.steps.length, text: a.text(a.steps[next]), prog: Math.min(a.val(s), a.steps[next]), n: a.steps[next], coin: a.coin[next], done: reached > claimed, all, pendingCoins };
   });
 }
 export function claimable() {

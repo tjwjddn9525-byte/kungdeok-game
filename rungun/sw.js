@@ -1,6 +1,6 @@
 // 오프라인 실행용 서비스 워커: 처음 열 때 게임 파일을 저장해 두고, 다음부터는 저장본을 먼저 보여 준다.
 // 새 버전은 뒤에서 받아 두었다가 다음 실행 때 쓴다. 파일을 바꿔 배포하면 VERSION을 올린다.
-const VERSION = 'rungun-v1';
+const VERSION = 'rungun-v2';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest',
   'js/main.js', 'js/army.js', 'js/audio.js', 'js/cat.js', 'js/fx.js', 'js/glbcat.js', 'js/missions.js', 'js/models.js',
