@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>쿵덕 런앤건</title>
+<meta name="theme-color" content="#2a1d3d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="assets/icons/icon-192.png">
+<link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="쿵덕 런앤건">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Jua&display=swap">
@@ -157,6 +165,38 @@
   .btn:active { transform: translateY(4px); box-shadow: 0 2px 0 var(--coral-dk); }
   .btn.alt { background: var(--plum-2); box-shadow: 0 5px 0 #1d142c; font-family: var(--ui); font-size: 18px; padding: 11px; letter-spacing: 0; }
   .btn:disabled { opacity: .5; }
+  /* 미션 · 업적, 앱 설치 */
+  .menu-row { display: flex; gap: 8px; }
+  .menu-row .btn { flex: 1; position: relative; font-size: 16px; padding: 10px 6px; }
+  .badge { position: absolute; top: -6px; right: -4px; min-width: 22px; height: 22px; box-sizing: border-box; padding: 0 6px; border-radius: 999px; background: var(--coral); color: #fff; font-family: var(--display); font-size: 14px; line-height: 22px; box-shadow: 0 2px 0 var(--coral-dk); }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--plum-2); border-radius: 14px; padding: 4px; }
+  .tabs button { border: 0; border-radius: 10px; background: transparent; padding: 8px 4px; font-size: 16px; color: var(--muted); cursor: pointer; position: relative; }
+  .tabs button[aria-selected="true"] { background: var(--plum-3); color: var(--cream); }
+  .tabs .badge { top: -4px; right: 2px; }
+  .mlist { display: grid; gap: 8px; max-height: min(52vh, 460px); overflow-y: auto; text-align: left; padding: 2px; }
+  .mi { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 10px; background: var(--plum-2); border-radius: 14px; padding: 9px 10px 9px 12px; }
+  .mi .mt { font-size: 15px; line-height: 1.25; }
+  .mi .mt small { display: block; font-size: 12px; color: var(--muted); }
+  .mi .stars { color: var(--gold); letter-spacing: 1px; font-size: 13px; }
+  .mi .stars i { font-style: normal; color: #5d4c80; }
+  .mi .mbar { grid-column: 1; height: 8px; background: var(--plum); border-radius: 999px; overflow: hidden; }
+  .mi .mbar i { display: block; height: 100%; background: linear-gradient(90deg, #7dffa8, #3fd0ff); }
+  .mi .mp { grid-column: 1; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .mi .claim { grid-column: 2; grid-row: 1 / span 3; border: 0; border-radius: 12px; min-width: 76px; padding: 8px 8px; font-family: var(--display); font-size: 15px; display: flex; flex-direction: column; align-items: center; gap: 1px; cursor: pointer; background: #4a3d66; color: #a99cc4; }
+  .mi .claim small { font-family: var(--ui); font-size: 12px; display: flex; align-items: center; gap: 3px; color: var(--gold); }
+  .mi .claim svg { width: 12px; height: 12px; }
+  .mi .claim.ready { background: var(--gold); color: var(--plum); box-shadow: 0 4px 0 var(--gold-dk); }
+  .mi .claim.ready small { color: var(--plum); }
+  .mi .claim:disabled { cursor: default; }
+  .mi.got { opacity: .6; }
+  .ihelp { font-size: 16px; line-height: 1.55; text-align: left; background: var(--plum-2); border-radius: 14px; padding: 12px 14px; }
+  .ihelp b { color: var(--gold); font-weight: 400; }
+  .ihelp ol { margin: 6px 0 0; padding-left: 1.3em; }
+  .mbanner { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 96px); transform: translate(-50%, 30px); opacity: 0; display: flex; align-items: center; gap: 8px; max-width: 92vw; white-space: nowrap; background: rgba(42, 29, 61, .92); border: 2px solid var(--mint); border-radius: 999px; padding: 6px 14px 6px 6px; font-size: 15px; pointer-events: none; transition: transform .25s cubic-bezier(.2, 1.5, .4, 1), opacity .2s; }
+  .mbanner.show { transform: translate(-50%, 0); opacity: 1; }
+  .mbanner .mb-k { font-family: var(--display); font-size: 13px; color: var(--plum); background: var(--mint); border-radius: 999px; padding: 2px 9px; }
+  .mbanner.ach { border-color: var(--gold); }
+  .mbanner.ach .mb-k { background: var(--gold); }
 
   .result { justify-content: center; background: rgba(22, 15, 34, .35); }
   .result .sheet { text-align: center; gap: 10px; padding-top: 22px; }
@@ -212,6 +252,7 @@
     <div class="bar"><i id="bossFill"></i></div>
   </div>
 
+  <div class="mbanner" id="mbanner" aria-live="polite"><span class="mb-k" id="mbK">미션 완료</span><span id="mbT"></span></div>
   <div class="toast" id="toast"><div class="t1" id="toast1"></div><div class="t2" id="toast2"></div></div>
   <div class="hint" id="hint" hidden>
     <svg viewBox="0 0 64 30" aria-hidden="true"><path d="M8 15h48M8 15l7-6M8 15l7 6M56 15l-7-6M56 15l-7 6" stroke="#fff6e6" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -237,6 +278,10 @@
         <div class="rk-note" id="menuRankNote" hidden></div>
       </div>
       <div class="rideinfo"><span class="ri-k">강화</span><span class="ri-v"><b>달리다가 일시정지를 누르면 강화</b><small>코인으로 공격력 · 연사 · 체력을 올려요</small></span></div>
+      <div class="menu-row">
+        <button class="btn alt" id="missionBtn" type="button">미션 · 업적<span class="badge" id="missionBadge" hidden>0</span></button>
+        <button class="btn alt" id="installBtn" type="button" hidden>앱으로 설치</button>
+      </div>
       <button class="btn" id="startBtn" type="button" disabled>출발!</button>
     </div>
   </div>
@@ -253,6 +298,27 @@
     </div>
   </div>
 
+  <div class="screen result" id="missions" hidden>
+    <div class="sheet">
+      <h2 class="res-title pause-title">미션 · 업적</h2>
+      <div class="tabs" role="tablist" aria-label="미션 종류">
+        <button type="button" role="tab" id="tabDaily" aria-selected="true" aria-controls="mlist">오늘의 미션<span class="badge" id="badgeDaily" hidden>0</span></button>
+        <button type="button" role="tab" id="tabAch" aria-selected="false" aria-controls="mlist">업적<span class="badge" id="badgeAch" hidden>0</span></button>
+      </div>
+      <div class="res-sub" id="missionSub"></div>
+      <div class="mlist" id="mlist" role="tabpanel"></div>
+      <button class="btn alt" id="missionClose" type="button">닫기</button>
+    </div>
+  </div>
+
+  <div class="screen result" id="installHelp" hidden>
+    <div class="sheet">
+      <h2 class="res-title pause-title">홈 화면에 설치</h2>
+      <div class="ihelp" id="installText"></div>
+      <button class="btn alt" id="installClose" type="button">닫기</button>
+    </div>
+  </div>
+
   <div class="screen result" id="result" hidden>
     <div class="sheet">
       <h2 class="res-title" id="resTitle">STAGE CLEAR!</h2>
@@ -266,6 +332,7 @@
       </div>
       <div class="res-coins"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#ffcf33" stroke="#b88600" stroke-width="1.5"/><path d="M5 8.5c1.5-2 4.5-2.4 6-.5l1.4-1v3l-1.4-1c-1.5 1.8-4.5 1.5-6-.5z" fill="#b88600"/></svg>+<span id="resCoins">0</span></div>
       <div class="res-break" id="resBreak"></div>
+      <div class="res-best new" id="resMission" hidden></div>
       <button class="btn" id="nextBtn" type="button">다음 스테이지</button>
       <button class="btn alt" id="homeBtn" type="button">메뉴로</button>
     </div>

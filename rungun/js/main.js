@@ -10,6 +10,7 @@ import { initAudio, sfx, audio, music } from './audio.js';
 import { VEHICLES, vehicleFor, createVehiclePickup } from './vehicles.js';
 import { Swarm } from './swarm.js';
 import { Army, ARMY_MAX, ALLY_DPS } from './army.js';
+import { track, trackMax, tickMissions, onMissionDone, saveMissions, dailyList, achList, claimable, claimDaily, claimAch } from './missions.js';
 import { initRank, rankState, renderRank, submitScore, renameMine, getName, setName, myRank } from './rank.js';
 
 const RW = 4;           // 도로 반폭
@@ -81,7 +82,7 @@ try {
   const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
   if (s && s.up) Object.assign(save, s, { up: Object.assign(save.up, s.up) });
 } catch (e) { /* 저장소 없음 */ }
-const persist = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* 무시 */ } };
+const persist = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* 무시 */ } saveMissions(); };
 const UPS = [
   { key: 'dmg', name: '공격력', desc: (l) => `+${l * 15}%` },
   { key: 'rate', name: '연사', desc: (l) => `+${l * 12}%` },
@@ -632,6 +633,7 @@ function kill(e) {
   if (e.kind === 'brute') { freeze(0.09); buzz(30); shake = Math.max(shake, 0.35); }
   const pts = e.kind === 'brute' ? 50 : e.kind === 'robot' ? 30 : 10;
   addScore(pts);
+  if (e.kind !== 'robot') track('mouse');
   const n = e.kind === 'brute' ? 4 : 1;
   for (let i = 0; i < n; i++) dropCoin(V(e.x + (Math.random() - 0.5), 0.8, e.z));
   removeEnt(e);
@@ -680,7 +682,7 @@ function breakObj(e, byShot) {
   if (e.type === 'crate') {
     particles.emit(p, { n: 22, color: '#c98b4a', speed: 6, up: 6, size: 0.2, life: 0.8, grav: 14 });
     sfx.boom(); freeze(0.1); buzz(35);
-    if (byShot) upgradeWeapon(); else hurt(15);
+    if (byShot) { upgradeWeapon(); track('crate'); } else hurt(15);
   } else if (e.type === 'wall') {
     for (let i = 0; i < 4; i++) particles.emit(V(e.x0 + Math.random() * (e.x1 - e.x0), 0.8, e.z), { n: 8, color: i % 2 ? '#8b93a7' : '#ffcc2e', speed: 6, up: 6, size: 0.24, life: 0.8, grav: 14 });
     sfx.boom(); shake = Math.max(shake, 0.4);
@@ -692,6 +694,7 @@ function breakObj(e, byShot) {
 function upgradeWeapon() {
   if (stats.tier >= 4) { stats.dmg *= 1.2; popup('공격 +20%', '#ffd23f', V(heroX, 2.4, heroZ), true); return; }
   stats.tier++;
+  trackMax('tier', stats.tier + 1);
   hero.setWeapon(buildWeapon(stats.tier));
   sfx.upgrade();
   toast('무기 업그레이드!', WEAPONS[stats.tier].name);
@@ -710,6 +713,7 @@ function mount(e) {
   scene.add(m.root);
   const max = Math.round(hpMax * e.def.armor);
   ride = { def: e.def, m, armor: max, max, fireT: 0.4 };
+  track('ride', 1, e.def.key);
   hero.mode = 'idle'; hero.hop();
   sfx.upgrade(); freeze(0.08); buzz(40);
   toast('탈것 탑승!', `${e.def.name} · ${e.def.weapon}`);
@@ -807,7 +811,7 @@ function killSwarm(m, byPlayer) {
   particles.emit(V(m.x, 0.3, m.z), { n: 2, color: Math.random() < 0.4 ? '#e8343f' : '#9a95a6', speed: 3, up: 2.5, size: 0.08, life: 0.4 });
   sfx.kill();
   if (!byPlayer) return;
-  addScore(5);
+  addScore(5); track('mouse');
   if (Math.random() < 0.05 && coins.length < 60) dropCoin(V(m.x, 0.6, m.z));
 }
 let crowdDmg = 0, crowdT = 0;
@@ -915,6 +919,8 @@ function update(dt) {
     if (state === 'play') {
       speed += (runSpeed() - speed) * Math.min(1, dt * 4);
       heroZ += speed * dt;
+      track('dist', speed * dt);
+      if ((missionT -= dt) <= 0) { missionT = 0.5; trackMax('score', score()); trackMax('dist', Math.floor(heroZ)); }
     }
     hero.root.position.set(heroX, ride ? ride.def.seatY : 0, heroZ + (ride ? ride.def.seatZ : 0));
     hero.root.rotation.y = clamp((heroX - prevX) / Math.max(dt, 1e-3) * 0.05, -0.45, 0.45);
@@ -966,6 +972,8 @@ function update(dt) {
     c.position.x += dt * 0.6; if (c.position.x > 70) c.position.x = -70;
     if (c.position.z < heroZ - 60) c.position.z += 500; // 끝없이 달리니 구름도 앞으로 다시 보낸다
   }
+  tickMissions(dt);
+  updateBanner(dt);
   updateCamera(dt);
   updateHud();
 }
@@ -1041,6 +1049,7 @@ function updateWorld(dt, frozen) {
         hp = Math.min(hpMax, hp + heal);
         if (ride) ride.armor = Math.min(ride.max, ride.armor + Math.round(ride.max * 0.3));
         popup(`체력 +${heal}`, '#7dffa8', V(hx, 2.2, hz), true);
+        track('fish');
         sfx.heal();
         particles.emit(V(hx, 1, hz), { n: 16, color: '#7dffa8', speed: 3, up: 4, size: 0.1, life: 0.7, grav: 4 });
         removeEnt(e);
@@ -1132,6 +1141,7 @@ function applyArmyGate(side) {
   if (side.v >= 0) {
     const n = side.mul ? Math.max(3, before * (side.mul - 1)) : side.v;
     const got = army.add(n, heroX, heroZ + 0.5);
+    trackMax('army', army.count);
     popup(got > 0 ? `병사 +${got}` : '부대 가득!', '#7dffb5', V(heroX, 2.4, heroZ), true);
     sfx.good(); rings.add(V(heroX, 0.1, heroZ), { color: '#7dffb5', size: 2.6 });
     particles.emit(V(heroX, 1.2, heroZ + 0.5), { n: 16, color: '#ffffff', speed: 4, up: 4, size: 0.12, life: 0.5 });
@@ -1156,6 +1166,7 @@ function updateArmyTag() {
 
 function applyGate(side) {
   const good = side.v >= 0;
+  if (good) track('gate');
   if (side.stat === 'army') { applyArmyGate(side); return; }
   if (side.stat === 'dmg') stats.dmg = Math.max(0.2, stats.dmg * (1 + side.v / 100));
   else if (side.stat === 'rate') stats.rate = Math.max(0.2, stats.rate * (1 + side.v / 100));
@@ -1324,7 +1335,7 @@ function updateBoss(dt) {
     setTimeout(() => { if (boss) { boss.model.root.visible = false; particles.emit(V(boss.x, 2, boss.z), { n: 60, color: '#7b3fd1', speed: 9, up: 9, size: 0.3, life: 1.1 }); } }, 700);
     for (let i = 0; i < 12 + phase * 3; i++) dropCoin(V(boss.x + (Math.random() - 0.5) * 3, 2, boss.z - 2));
     const pts = 300 * phase;
-    addScore(pts); bossKills++;
+    addScore(pts); bossKills++; track('boss', 1, boss.kind);
     toast(`${boss.name} 처치!`, `+${pts.toLocaleString()}점`);
     persist();
     clearBossFx();
@@ -1358,7 +1369,7 @@ function updateCoins(dt) {
     else {
       tmp2.set(heroX, 1, heroZ);
       c.mesh.position.lerp(tmp2, Math.min(1, dt * (6 + c.t * 10)));
-      if (c.mesh.position.distanceTo(tmp2) < 0.5) { runCoins += 1; save.coins += 1; sfx.coin(); scene.remove(c.mesh); coins.splice(i, 1); }
+      if (c.mesh.position.distanceTo(tmp2) < 0.5) { runCoins += 1; save.coins += 1; sfx.coin(); track('coin'); scene.remove(c.mesh); coins.splice(i, 1); }
     }
   }
 }
@@ -1462,6 +1473,121 @@ function renderUps() {
     box.appendChild(b);
   }
 }
+// ---------- 미션 · 업적 ----------
+let missionT = 0, bannerT = -1;
+const bannerQ = [];
+onMissionDone((kind, text) => bannerQ.push({ kind, text }));
+function updateBanner(dt) {
+  const was = bannerT; bannerT -= dt;
+  if (was > 0 && bannerT <= 0) $('mbanner').classList.remove('show');
+  if (bannerT <= -0.3 && bannerQ.length) {
+    const b = bannerQ.shift();
+    $('mbK').textContent = b.kind; $('mbT').textContent = b.text;
+    $('mbanner').classList.toggle('ach', b.kind === '업적 달성');
+    $('mbanner').classList.add('show'); bannerT = 2.4;
+    if (state !== 'menu') sfx.heal();
+  }
+}
+const COIN_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#ffcf33" stroke="#b88600" stroke-width="1.5"/></svg>';
+let missionTab = 'daily';
+function renderMissionBadge() {
+  const n = claimable();
+  $('missionBadge').hidden = !n; $('missionBadge').textContent = n;
+}
+function missionItem({ title, sub, stars, prog, n, coin, done, claimed, all, onClaim }) {
+  const el = document.createElement('div');
+  el.className = 'mi' + (claimed || all ? ' got' : '');
+  const t = document.createElement('div'); t.className = 'mt';
+  t.textContent = title;
+  if (stars) { const st = document.createElement('span'); st.className = 'stars'; st.innerHTML = ' ' + '★'.repeat(stars[0]) + `<i>${'★'.repeat(stars[1] - stars[0])}</i>`; t.appendChild(st); }
+  if (sub) { const sm = document.createElement('small'); sm.textContent = sub; t.appendChild(sm); }
+  const bar = document.createElement('div'); bar.className = 'mbar';
+  bar.innerHTML = `<i style="width:${Math.min(100, (prog / n) * 100).toFixed(1)}%"></i>`;
+  const p = document.createElement('div'); p.className = 'mp';
+  p.textContent = `${Math.floor(prog).toLocaleString()} / ${n.toLocaleString()}`;
+  const b = document.createElement('button'); b.type = 'button';
+  b.className = 'claim' + (done && !claimed ? ' ready' : '');
+  b.disabled = !done || claimed || all;
+  b.innerHTML = `${claimed || all ? '완료' : done ? '받기' : '진행 중'}<small>${COIN_SVG}${coin}</small>`;
+  b.setAttribute('aria-label', `${title} 보상 코인 ${coin}개 ${claimed || all ? '받음' : done ? '받기' : '진행 중'}`);
+  b.addEventListener('click', () => {
+    const c = onClaim();
+    if (!c) return;
+    save.coins += c; persist(); sfx.upgrade();
+    popupAt(b, `+${c}`);
+    renderMissions(); renderMissionBadge(); renderMenu();
+  });
+  el.append(t, b, bar, p);
+  return el;
+}
+function popupAt(el, text) {
+  const r = el.getBoundingClientRect();
+  const d = document.createElement('div'); d.className = 'pop big'; d.textContent = text; d.style.color = '#ffcf33';
+  d.style.left = `${r.left + r.width / 2}px`; d.style.top = `${r.top}px`;
+  $('pops').appendChild(d); setTimeout(() => d.remove(), 1100);
+}
+function renderMissions() {
+  const box = $('mlist'); box.textContent = '';
+  const ds = dailyList(), as = achList();
+  const nd = ds.filter((d) => d.done && !d.claimed).length, na = as.filter((a) => a.done).length;
+  $('badgeDaily').hidden = !nd; $('badgeDaily').textContent = nd;
+  $('badgeAch').hidden = !na; $('badgeAch').textContent = na;
+  $('tabDaily').setAttribute('aria-selected', String(missionTab === 'daily'));
+  $('tabAch').setAttribute('aria-selected', String(missionTab === 'ach'));
+  if (missionTab === 'daily') {
+    $('missionSub').textContent = '매일 자정에 새 미션 3개가 나와요';
+    ds.forEach((d) => box.appendChild(missionItem({ title: d.text, prog: d.prog, n: d.n, coin: d.coin, done: d.done, claimed: d.claimed, onClaim: () => claimDaily(d.i) })));
+  } else {
+    $('missionSub').textContent = '단계를 넘을 때마다 별과 코인을 받아요';
+    as.forEach((a) => box.appendChild(missionItem({ title: a.name, sub: a.all ? '모든 단계 완료!' : a.text, stars: [a.stars, a.total], prog: a.all ? a.n : a.prog, n: a.n, coin: a.coin, done: a.done, claimed: false, all: a.all, onClaim: () => claimAch(a.id) })));
+  }
+}
+function openMissions(open) {
+  $('missions').hidden = !open; $('menu').hidden = open;
+  if (open) {
+    initAudio();
+    if (missionTab === 'daily' && !dailyList().some((d) => d.done && !d.claimed) && achList().some((a) => a.done)) missionTab = 'ach';
+    renderMissions(); $('missionClose').focus({ preventScroll: true });
+  } else { renderMissionBadge(); renderMenu(); $('missionBtn').focus({ preventScroll: true }); }
+}
+$('missionBtn').addEventListener('click', () => openMissions(true));
+$('missionClose').addEventListener('click', () => openMissions(false));
+$('tabDaily').addEventListener('click', () => { missionTab = 'daily'; renderMissions(); });
+$('tabAch').addEventListener('click', () => { missionTab = 'ach'; renderMissions(); });
+
+// ---------- 홈 화면에 설치 (앱처럼) ----------
+const inFrame = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
+const standalone = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone === true;
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let installEvt = null;
+function renderInstall() {
+  // 앱으로 이미 열었거나 다른 페이지 안(아티팩트)에서 열렸으면 버튼을 숨긴다
+  $('installBtn').hidden = inFrame || standalone || !(installEvt || isIOS);
+}
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; renderInstall(); });
+window.addEventListener('appinstalled', () => { installEvt = null; renderInstall(); toast('설치 완료!', '홈 화면의 쿵덕 런앤건 아이콘으로 열어요'); });
+$('installBtn').addEventListener('click', async () => {
+  initAudio();
+  if (installEvt) {
+    const e = installEvt; installEvt = null;
+    e.prompt();
+    try { await e.userChoice; } catch (err) { /* 취소 */ }
+    renderInstall();
+    return;
+  }
+  $('installText').innerHTML = isIOS
+    ? '<b>사파리</b>에서 이렇게 하면 홈 화면에 앱처럼 생겨요.<ol><li>아래(아이패드는 위) 가운데 <b>공유</b> 버튼 누르기</li><li><b>홈 화면에 추가</b> 누르기</li><li>오른쪽 위 <b>추가</b> 누르기</li></ol>'
+    : '브라우저 메뉴(⋮)에서 <b>홈 화면에 추가</b> 또는 <b>앱 설치</b>를 눌러 주세요.';
+  $('installHelp').hidden = false; $('menu').hidden = true; $('installClose').focus({ preventScroll: true });
+});
+$('installClose').addEventListener('click', () => { $('installHelp').hidden = true; $('menu').hidden = false; });
+renderInstall();
+// 오프라인에서도 열리게 (https나 내 컴퓨터에서 열었을 때만)
+if ('serviceWorker' in navigator && !inFrame && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  const reg = () => navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (document.readyState === 'complete') reg(); else window.addEventListener('load', reg);
+}
+
 // 친구 순위표 (아티팩트 링크로 열었을 때만)
 const NO_WRITE = '순위에 올리려면 링크 공유 권한이 \'참여\'(Contributor) 이상이어야 해요';
 function renderRanks() {
@@ -1491,7 +1617,7 @@ function showMenu() {
   state = 'menu'; music.stop();
   setupMenuScene();
   $('menu').hidden = false; $('result').hidden = true; showHud(false); $('bossbar').hidden = true;
-  renderMenu(); renderRanks();
+  renderMenu(); renderRanks(); renderMissionBadge();
 }
 function startGame(fromMenu) {
   initAudio();
@@ -1512,6 +1638,7 @@ function startGame(fromMenu) {
   hudCache = '';
   state = fromMenu ? 'intro' : 'intro'; introT = fromMenu ? 0 : 0.35; stateT = 0;
   dmgAcc.clear();
+  track('run');
   music.play('run');
 }
 function showResult() {
@@ -1520,6 +1647,10 @@ function showResult() {
   if (isBest) save.bestScore = sc;
   persist();
   submitScore(sc, phase); renderRanks();
+  trackMax('score', sc); trackMax('dist', Math.floor(heroZ)); saveMissions();
+  const cl = claimable();
+  $('resMission').hidden = !cl;
+  $('resMission').textContent = `받을 미션 보상이 ${cl}개 있어요 · 메뉴의 '미션 · 업적'에서 받으세요`;
   $('resTitle').textContent = '게임 오버'; $('resTitle').className = 'res-title lose';
   $('resScore').textContent = sc.toLocaleString();
   $('resBest').textContent = isBest ? '최고 기록 달성!' : `최고 기록 ${save.bestScore.toLocaleString()}점`;
