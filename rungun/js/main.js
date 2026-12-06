@@ -101,7 +101,7 @@ const swarm = new Swarm(scene);
 // 아군 고양이 부대와 그 총알, 머리 위 숫자
 const army = new Army(scene);
 SHOT_COLOR.ally = '#7fd4ff';
-shotPools.ally = new InstPool(scene, new THREE.SphereGeometry(0.09, 6, 4), new THREE.MeshBasicMaterial({ color: SHOT_COLOR.ally }), 400);
+shotPools.ally = new InstPool(scene, new THREE.SphereGeometry(0.12, 6, 4), new THREE.MeshBasicMaterial({ color: SHOT_COLOR.ally }), 400);
 const armyLabel = new Label({ w: 256, h: 128, size: 92, color: '#bfe6ff', stroke: '#123a8a' });
 const armyTag = armyLabel.sprite(1.3, 0.65);
 armyTag.renderOrder = 8; armyTag.visible = false; scene.add(armyTag);
@@ -191,7 +191,8 @@ function genSegment(lv) {
   // 탈것을 탄 뒤로는 탈것 화력 일부(부서질 수도 있으니 절반)를 더해서 적 체력을 정한다
   // 병사는 강을 건너며 꽤 잃으니 예상 병사 수의 일부만 넣는다
   exp.army = Math.min(ARMY_MAX, exp.army * 0.5);
-  const armyMul = () => 1 + Math.min(exp.army, 160) * ALLY_DPS * 0.6;
+  // 병사를 모은 만큼 실제로 세지게: 적 체력은 예상 병사 화력의 일부만 따라온다
+  const armyMul = () => 1 + Math.min(exp.army, 160) * ALLY_DPS * 0.25;
   const dps = () => weaponDps(exp.tier, exp.dmg, exp.rate) * (1 + exp.ride) * armyMul();
   const rideDef = vehicleFor(lv);
   let rideAt = rideDef ? L * 0.27 : Infinity;
@@ -304,7 +305,7 @@ function genSegment(lv) {
   }
   // 보스 체력: 게이트를 잘 골랐을 때 화력의 80% 기준
   const mult = exp.dmg * exp.rate * 0.8;
-  const bossHp = Math.round(weaponDps(exp.tier, 1, 1) * mult * (7 + lv * 1.1) * diff * (rideDef ? 1 + rideDef.share * 0.8 : 1) * (1 + (armyMul() - 1) * 0.7));
+  const bossHp = Math.round(weaponDps(exp.tier, 1, 1) * mult * (7 + lv * 1.1) * diff * (rideDef ? 1 + rideDef.share * 0.8 : 1) * (1 + (armyMul() - 1) * 0.6));
   return { L, specs, bossHp, diff, rnd, minionHp: mouseHp() };
 }
 
@@ -1007,7 +1008,8 @@ function updateWorld(dt, frozen) {
     } else if (e.type === 'gates') {
       if (!e.done && hz >= e.z) {
         e.done = true;
-        const side = e.sides.find((sd) => Math.abs(hx - sd.x) < sd.w / 2 + 0.15);
+        // 판정을 넉넉하게: 좋은 게이트는 기둥 바깥 0.6m까지, 나쁜 게이트는 0.3m까지
+        const side = e.sides.find((sd) => Math.abs(hx - sd.x) < sd.w / 2 + (sd.v >= 0 ? 0.6 : 0.3));
         if (side) applyGate(side);
       }
       if (e.done) {
@@ -1084,22 +1086,42 @@ function updateWorld(dt, frozen) {
 
 // ---------- 아군 부대 ----------
 let armyAcc = 0;
+// 길을 9줄로 나눠 줄마다 가장 가까운 목표 (병사는 자기 줄 목표를 쏜다)
+const LANE_N = 9, LANE_STEP = 1;
+const laneT = Array.from({ length: LANE_N }, () => ({ x: 0, z: Infinity }));
+function findLaneTargets() {
+  for (const t of laneT) t.z = Infinity;
+  const z0 = heroZ - 1, z1 = heroZ + stats.range;
+  const consider = (x, z) => {
+    if (z < z0 || z > z1) return;
+    const i = Math.round((x + 4) / LANE_STEP);
+    for (let j = Math.max(0, i - 1); j <= Math.min(LANE_N - 1, i + 1); j++) if (z < laneT[j].z) { laneT[j].z = z; laneT[j].x = x; }
+  };
+  for (const m of swarm.list) if (!m.dead) consider(m.x, m.z);
+  for (const e of ents) if (!e.dead && (e.type === 'enemy' || e.type === 'crate' || e.type === 'barrel' || e.type === 'wall')) consider(e.type === 'wall' ? clamp(heroX, e.x0 + 0.3, e.x1 - 0.3) : e.x, e.z);
+}
 function armyFire(dt) {
   const n = army.count;
   if (!n) { armyAcc = 0; return; }
   // 총알 수는 초당 120발까지만, 대신 한 발이 세진다 (폰에서도 가볍게)
-  const sps = Math.min(n * 2.5, 120);
+  const sps = Math.min(n * 2.5, 160);
   const heroDps = weaponDps(stats.tier, stats.dmg * catDmgMul(), stats.rate * catRateMul());
   const dmg = heroDps * ALLY_DPS * n / sps;
   armyAcc += dt * sps;
   let k = 0;
   const bossOn = state === 'boss' && boss && boss.hp > 0;
-  while (armyAcc >= 1 && k++ < 12) {
+  if (!bossOn) findLaneTargets();
+  while (armyAcc >= 1 && k++ < 16) {
     armyAcc -= 1;
     const s = army.list[(Math.random() * n) | 0];
     if (s.y > 0.2) continue;
-    const a = bossOn ? clamp(Math.atan2(boss.x - s.x, Math.max(2, boss.z - s.z)), -0.5, 0.5) : (Math.random() - 0.5) * 0.04;
-    shotPools.ally.add({ p: V(s.x + 0.08, 0.42, s.z + 0.3), v: V(Math.sin(a) * 24, 0, Math.cos(a) * 24), dmg, life: stats.range / 24, kind: 'ally', ry: a, rx: 0, s: 1 });
+    let a = (Math.random() - 0.5) * 0.04;
+    if (bossOn) a = clamp(Math.atan2(boss.x - s.x, Math.max(2, boss.z - s.z)), -0.5, 0.5);
+    else {
+      const t = laneT[clamp(Math.round((s.x + 4) / LANE_STEP), 0, LANE_N - 1)];
+      if (t.z < Infinity) a = clamp(Math.atan2(t.x - s.x, Math.max(1.5, t.z - s.z)), -0.6, 0.6) + (Math.random() - 0.5) * 0.05;
+    }
+    shotPools.ally.add({ p: V(s.x + 0.08, 0.42, s.z + 0.3), v: V(Math.sin(a) * 26, 0, Math.cos(a) * 26), dmg, life: stats.range / 26, kind: 'ally', ry: a, rx: 0, s: 1 });
   }
   if (armyAcc > 2) armyAcc = 0;
 }
@@ -1111,7 +1133,7 @@ function armyCollide() {
   for (const s of army.list) {
     if (s.dead || s.y > 0.3) continue;
     const m = swarm.hitAt(s.x, s.z, 0.1);
-    if (m) { killSwarm(m, false); s.dead = true; lost++; continue; }
+    if (m) { killSwarm(m, true); if (Math.random() < 0.5) { s.dead = true; lost++; } continue; }
     for (const e of ents) {
       if (e.dead) continue;
       if (e.type === 'enemy' && e.active) {
@@ -1423,14 +1445,14 @@ function updateHud() {
     $('armorFill').style.width = `${Math.max(0, ride.armor / ride.max) * 100}%`;
     $('hpText').textContent = `${Math.ceil(hp)} / ${hpMax} · 장갑 ${Math.max(0, Math.ceil(ride.armor))}`;
   }
-  const key = `${stats.tier}|${save.coins}|${phase}|${stats.dmg.toFixed(2)}|${stats.rate.toFixed(2)}|${stats.range}|${ride ? ride.def.key : ''}`;
+  const key = `${army.count}|${stats.tier}|${save.coins}|${phase}|${stats.dmg.toFixed(2)}|${stats.rate.toFixed(2)}|${stats.range}|${ride ? ride.def.key : ''}`;
   if (key !== hudCache) {
     hudCache = key;
     $('coinText').textContent = save.coins;
     $('hudStage').textContent = `구간 ${phase}`;
     $('wName').textContent = WEAPONS[stats.tier].name;
     $('wPips').innerHTML = WEAPONS.map((_, i) => `<i class="${i <= stats.tier ? 'on' : ''}"></i>`).join('');
-    $('wStats').textContent = `공격 ×${stats.dmg.toFixed(2)} · 연사 ×${stats.rate.toFixed(2)} · 사거리 ${stats.range}`;
+    $('wStats').textContent = `공격 ×${stats.dmg.toFixed(2)} · 연사 ×${stats.rate.toFixed(2)} · 사거리 ${stats.range}` + (army.count ? ` · 부대 화력 +${Math.round(army.count * ALLY_DPS * 100)}%` : '');
     $('wRide').hidden = !ride;
     if (ride) $('wRide').textContent = `탈것 · ${ride.def.name} · ${ride.def.weapon}`;
   }

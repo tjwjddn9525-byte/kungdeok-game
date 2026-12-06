@@ -7,7 +7,7 @@ import { piece, instancedOutline } from './swarm.js';
 export const ARMY_MAX = 300;
 export const ALLY_SCALE = 0.4;
 // 병사 한 마리 화력 = 쿵 화력의 이 비율
-export const ALLY_DPS = 0.05;
+export const ALLY_DPS = 0.08;
 
 // 꼬마 고양이 한 마리 (앞이 +z, 생쥐 쪽을 본다). 파란 투구로 빨간 투구 생쥐와 구별
 function allyGeometry() {
