@@ -100,7 +100,7 @@ const upCost = (l) => Math.round(50 * Math.pow(1.5, l));
 const particles = new Particles(scene);
 const rings = new Rings(scene);
 const shotPools = {};
-for (const k of ['water', 'laser', 'yarn', 'leaf', 'rocket', 'shell', 'missile']) {
+for (const k of ['water', 'laser', 'yarn', 'leaf', 'rocket', 'shell', 'missile', 'rail', 'hmissile', 'plasma']) {
   shotPools[k] = new InstPool(scene, shotGeometry(k), new THREE.MeshBasicMaterial({ color: SHOT_COLOR[k] }), 160);
 }
 const swarm = new Swarm(scene);
@@ -174,7 +174,8 @@ function catDmgMul() { return (1 + 0.15 * save.up.dmg) * (hero && hero.kind === 
 function catRateMul() { return (1 + 0.12 * save.up.rate) * (hero && hero.kind === 'kung' ? 1.35 : 1); }
 function weaponDps(tier, dmg, rate) {
   const w = WEAPONS[tier];
-  return w.dmg * w.pellets * (w.pellets > 1 ? 0.7 : 1) * w.rate * dmg * rate * (w.splash ? 1.5 : 1);
+  // 꿰뚫는 무기는 생쥐 떼에 훨씬 세니 적 체력도 그만큼 따라온다
+  return w.dmg * w.pellets * (w.pellets > 1 ? 0.7 : 1) * w.rate * dmg * rate * (w.splash ? 1.5 : 1) * (w.pierce ? 1.6 : 1);
 }
 
 // ---------- 레벨 만들기 ----------
@@ -259,7 +260,7 @@ function genSegment(lv) {
       const x = rnd() < 0.5 ? -2 : 2;
       specs.push({ type: 'crate', z, x, hp: Math.round(dps() * 1.1 * diff + 10), tier: exp.tier + 1 });
       river(z + 3, x > 0 ? -3.7 : 0.2, x > 0 ? -0.2 : 3.7, 7);
-      if (exp.tier >= 4) exp.dmg *= 1.2; else exp.tier++;
+      if (exp.tier >= WEAPONS.length - 1) exp.dmg *= 1.2; else exp.tier++;
       z += 22 * SP; last = 'crate';
       continue;
     }
@@ -376,7 +377,7 @@ function spawnSegment(z0) {
       m.group.scale.setScalar(0.8);
       m.group.position.set(s.x, 0, s.z);
       m.label.set(s.hp);
-      const icon = buildWeapon(Math.min(4, s.tier));
+      const icon = buildWeapon(Math.min(WEAPONS.length - 1, s.tier));
       icon.group.scale.setScalar(1.7); icon.group.rotation.y = Math.PI / 2;
       m.icon.add(icon.group);
       ents.push({ type: 'crate', x: s.x, z: s.z, hp: s.hp, max: s.hp, m, obj: m.group, hw: 0.7, hd: 0.7 });
@@ -593,11 +594,12 @@ function fire(dt) {
     const a = aim + (w.pellets > 1 ? (i / (w.pellets - 1) - 0.5) * w.spread : 0) + (Math.random() - 0.5) * w.jitter * 2;
     const dir = V(Math.sin(a), 0, Math.cos(a));
     shotPools[w.shot].add({
-      p: m.clone(), v: dir.multiplyScalar(w.speed), dmg, life: stats.range / w.speed, kind: w.shot, splash: w.splash,
+      p: m.clone(), v: dir.multiplyScalar(w.speed), spd: w.speed, dmg, life: stats.range / w.speed * (w.home ? 1.6 : 1), kind: w.shot, splash: w.splash,
+      home: w.home ? pickTarget(m) : null, soft: !!w.home, sweep: !!w.pierce, orb: w.orb || 0, pierce: 0, pierceMax: w.pierceMax || 80, seen: w.pierce ? new Set() : null,
       ry: a, rx: 0, s: 1,
     });
   }
-  hero.kick(stats.tier === 4 ? 1.3 : stats.tier === 3 ? 1 : 0.45);
+  hero.kick(stats.tier === 4 || stats.tier === 7 ? 1.3 : stats.tier === 3 || stats.tier === 6 ? 1 : stats.tier === 5 ? 0.8 : 0.45);
   muzzle.position.copy(m); muzzle.visible = true; muzzleT = 0.05;
   muzzle.scale.setScalar((stats.tier >= 3 ? 1.3 : 0.7) * (0.8 + Math.random() * 0.4));
   muzzle.material.rotation = Math.random() * 6;
@@ -704,7 +706,7 @@ function breakObj(e, byShot) {
 }
 
 function upgradeWeapon() {
-  if (stats.tier >= 4) { stats.dmg *= 1.2; popup('공격 +20%', '#ffd23f', V(heroX, 2.4, heroZ), true); return; }
+  if (stats.tier >= WEAPONS.length - 1) { stats.dmg *= 1.2; popup('공격 +20%', '#ffd23f', V(heroX, 2.4, heroZ), true); return; }
   stats.tier++;
   trackMax('tier', stats.tier + 1);
   hero.setWeapon(buildWeapon(stats.tier));
@@ -846,13 +848,14 @@ function updateShots(dt) {
     const pool = shotPools[k], it = pool.items;
     for (let i = it.length - 1; i >= 0; i--) {
       const b = it[i];
-      const z0 = b.p.z;
+      const z0 = b.p.z, x0 = b.p.x;
       b.p.addScaledVector(b.v, dt);
       b.life -= dt;
       if (b.kind === 'yarn') b.rx += dt * 20;
       if (b.home) steerShot(b, dt);
       if (b.fall) b.p.y += (1.0 - b.p.y) * Math.min(1, dt * 3);
-      if ((b.kind === 'rocket' || b.kind === 'missile' || b.kind === 'shell') && Math.random() < 0.7) particles.emit(b.p.clone(), { n: 1, color: Math.random() < 0.5 ? '#ffd9a0' : '#d8d2cc', speed: 0.4, up: 0.4, size: 0.12, life: 0.45, grav: -1 });
+      if (b.kind === 'plasma') { b.rx += dt * 6; if (Math.random() < 0.8) particles.emit(b.p.clone(), { n: 1, color: Math.random() < 0.5 ? '#ff9cf0' : '#7ff0ff', speed: 1.5, up: 0.5, size: 0.16, life: 0.4, grav: 0 }); }
+      if ((b.kind === 'rocket' || b.kind === 'missile' || b.kind === 'hmissile' || b.kind === 'shell') && Math.random() < 0.7) particles.emit(b.p.clone(), { n: 1, color: Math.random() < 0.5 ? '#ffd9a0' : '#d8d2cc', speed: 0.4, up: 0.4, size: 0.12, life: 0.45, grav: -1 });
       let hit = null;
       for (const e of ents) {
         if (e.dead) continue;
@@ -874,7 +877,20 @@ function updateShots(dt) {
       }
       // 생쥐 떼: 남은 데미지만큼 뚫고 지나가며 여러 마리를 쓰러뜨린다
       let spent = false;
-      if (!hit) {
+      if (!hit && b.sweep) {
+        // 레일건, 캐논: 이번에 지나온 길 위의 생쥐를 모두 데미지 그대로 꿰뚫는다 (한 마리는 한 번만)
+        const r = b.orb || HIT_R * 0.7;
+        const n = Math.max(1, Math.ceil(Math.hypot(b.p.x - x0, b.p.z - z0) / 0.35));
+        for (let s = 1; s <= n && !spent; s++) {
+          const t = s / n;
+          swarm.eachIn(x0 + (b.p.x - x0) * t, z0 + (b.p.z - z0) * t, r, (m) => {
+            if (spent || b.seen.has(m)) return;
+            b.seen.add(m); m.flash = 1; m.hp -= b.dmg;
+            if (m.hp <= 0) killSwarm(m, true);
+            if (++b.pierce >= b.pierceMax) spent = true;
+          });
+        }
+      } else if (!hit) {
         const m = swarm.hitAt(b.p.x, b.p.z, HIT_R * 0.7);
         if (m) {
           if (b.splash) { explode(b.p.clone(), b.splash, b.dmg * 0.6, false, b.soft); spent = true; }
@@ -904,7 +920,10 @@ function updateShots(dt) {
         else damage(hit, b.dmg, b.p.clone());
         particles.emit(b.p.clone(), { n: 2, color: SHOT_COLOR[b.kind], speed: 2.5, up: 2, size: 0.08, life: 0.25 });
         it[i] = it[it.length - 1]; it.pop();
-      } else if (b.life <= 0) { it[i] = it[it.length - 1]; it.pop(); }
+      } else if (b.life <= 0) {
+        if (b.orb) explode(b.p.clone(), b.splash, b.dmg * 0.6, false); // 캐논 구슬은 끝에서 펑
+        it[i] = it[it.length - 1]; it.pop();
+      }
     }
     pool.flush();
   }
@@ -1819,6 +1838,7 @@ window.__rg = {
   setTarget: (x) => { targetX = clamp(x, -MOVE_W, MOVE_W); },
   hurt: (d) => { invuln = 0; hurt(d); },
   start: () => startGame(true),
+  upgrade: () => upgradeWeapon(),
   forceBoss: (k) => { makeBoss(k, boss.max, boss.minionHp); heroZ = len - 0.3; },
   save,
 };

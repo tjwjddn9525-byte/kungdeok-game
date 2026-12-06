@@ -41,6 +41,9 @@ export const sfx = {
     else if (kind === 'laser') tone(1500, 0.07, 'sawtooth', 0.02, 0.4);
     else if (kind === 'yarn') { tone(300, 0.04, 'square', 0.02, 0.7); noise(0.03, 0.03, 3000); }
     else if (kind === 'leaf') { noise(0.18, 0.12, 2500); tone(140, 0.12, 'triangle', 0.06, 0.5); }
+    else if (kind === 'rail') { tone(2200, 0.12, 'sawtooth', 0.03, 0.25); tone(500, 0.1, 'square', 0.03, 0.5); }
+    else if (kind === 'hmissile') { noise(0.2, 0.07, 1800); tone(400, 0.15, 'triangle', 0.04, 1.8); }
+    else if (kind === 'plasma') { tone(180, 0.4, 'sawtooth', 0.06, 3); noise(0.3, 0.08, 1200); }
     else { noise(0.25, 0.1, 900); tone(120, 0.2, 'sine', 0.08, 0.5); }
   },
   hit() { if (gate('hit', 40)) tone(240 + Math.random() * 120, 0.04, 'square', 0.02, 0.6); },

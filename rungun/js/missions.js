@@ -24,7 +24,7 @@ const ACH = [
   { id: 'general', name: '대부대 장군', text: (n) => `병사 ${n}마리를 한꺼번에 거느리기`, steps: [50, 150, 300], coin: [100, 300, 800], val: (s) => s.best.army },
   { id: 'scorer', name: '점수왕', text: (n) => `한 판에 ${n.toLocaleString()}점`, steps: [20000, 100000, 1000000], coin: [100, 400, 1500], val: (s) => s.best.score },
   { id: 'rider', name: '탈것 수집가', text: (n) => `서로 다른 탈것 ${n}종 타 보기`, steps: [2, 3, 4], coin: [100, 300, 600], val: (s) => s.rides.length },
-  { id: 'smith', name: '무기 장인', text: (n) => (n >= 5 ? '츄르 바주카 손에 넣기' : `무기 ${n}단계까지 올리기`), steps: [3, 5], coin: [80, 250], val: (s) => s.best.tier },
+  { id: 'smith', name: '무기 장인', text: (n) => (n >= 8 ? '우주 츄르 캐논 손에 넣기' : n >= 5 ? '츄르 바주카 손에 넣기' : `무기 ${n}단계까지 올리기`), steps: [3, 5, 8], coin: [80, 250, 500], val: (s) => s.best.tier },
   { id: 'regular', name: '단골 손님', text: (n) => `${n}판 달리기`, steps: [10, 50, 200], coin: [100, 300, 1000], val: (s) => s.tot.runs },
 ];
 

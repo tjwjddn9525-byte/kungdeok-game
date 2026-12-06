@@ -118,6 +118,19 @@ export class Swarm {
     }
     return null;
   }
+  // (x, z) 반경 r 안의 살아 있는 생쥐 모두에 fn
+  eachIn(x, z, r, fn) {
+    const ix = Math.floor(x) + 32, iz = Math.floor(z), span = Math.ceil(r);
+    for (let a = -span; a <= span; a++) for (let b = -span; b <= span; b++) {
+      const c = this.grid.get((iz + a) * 64 + ix + b);
+      if (!c) continue;
+      for (const m of c) {
+        if (m.dead) continue;
+        const dx = x - m.x, dz = z - m.z, rr = m.r + r;
+        if (dx * dx + dz * dz < rr * rr) fn(m);
+      }
+    }
+  }
   render(dt, z0 = -Infinity, z1 = Infinity) {
     const L = this.list;
     let k = 0;
