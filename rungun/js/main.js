@@ -1008,8 +1008,8 @@ function updateWorld(dt, frozen) {
     } else if (e.type === 'gates') {
       if (!e.done && hz >= e.z) {
         e.done = true;
-        // 판정을 넉넉하게: 좋은 게이트는 기둥 바깥 0.6m까지, 나쁜 게이트는 0.3m까지
-        const side = e.sides.find((sd) => Math.abs(hx - sd.x) < sd.w / 2 + (sd.v >= 0 ? 0.6 : 0.3));
+        // 판정을 넉넉하게: 좋은 게이트는 기둥 바깥 1m까지, 나쁜 게이트는 0.3m까지
+        const side = e.sides.find((sd) => Math.abs(hx - sd.x) < sd.w / 2 + (sd.v >= 0 ? 1.0 : 0.3));
         if (side) applyGate(side);
       }
       if (e.done) {
