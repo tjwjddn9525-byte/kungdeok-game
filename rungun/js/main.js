@@ -491,7 +491,8 @@ canvas.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, tx: targe
 canvas.addEventListener('pointermove', (e) => {
   if (!drag) return;
   const w = Math.min(window.innerWidth, window.innerHeight * 0.7);
-  targetX = clamp(drag.tx + (e.clientX - drag.x) / w * MOVE_W * 2.6, -MOVE_W, MOVE_W);
+  // 카메라가 +z를 보고 있어서 화면 오른쪽이 -x
+  targetX = clamp(drag.tx - (e.clientX - drag.x) / w * MOVE_W * 2.6, -MOVE_W, MOVE_W);
 });
 // 손을 떼면 가까운 줄로 붙는다 (끌기는 그대로 쓸 수 있게)
 const nearestLane = (x) => ROAD_LANES.reduce((a, b) => (Math.abs(b - x) < Math.abs(a - x) ? b : a));
@@ -499,9 +500,10 @@ const endDrag = (e) => {
   if (drag && e && Math.abs(e.clientX - drag.x) > 8) targetX = nearestLane(targetX);
   drag = null;
 };
-// 방향키: 옆 줄로 한 칸
+// 방향키: 옆 줄로 한 칸 (dir: 화면 기준 -1 왼쪽, 1 오른쪽. 화면 오른쪽이 -x)
 function stepLane(dir) {
   if (paused || !(state === 'play' || state === 'boss' || state === 'intro')) return;
+  dir = -dir;
   const next = dir < 0 ? [...ROAD_LANES].reverse().find((x) => x < targetX - 0.3) : ROAD_LANES.find((x) => x > targetX + 0.3);
   if (next === undefined) return;
   targetX = next;
