@@ -88,7 +88,8 @@ const UPS = [
   { key: 'rate', name: '연사', desc: (l) => `+${l * 12}%` },
   { key: 'hp', name: '체력', desc: (l) => `+${l * 15}%` },
 ];
-const upCost = (l) => Math.round(80 * Math.pow(1.7, l));
+// 강화 비용: 50 → 75 → 113 → 169 → 253 → 380 … (단계마다 1.5배)
+const upCost = (l) => Math.round(50 * Math.pow(1.5, l));
 
 // ---------- 공용 효과 ----------
 const particles = new Particles(scene);
