@@ -187,7 +187,7 @@ function genSegment(lv) {
   const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
   const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
   // 구간이 오를수록 가파르게 (강화를 많이 해도 언젠가는 막히게)
-  const diff = 0.95 + lv * 0.2 + lv * lv * 0.03;
+  const diff = 0.95 + lv * 0.2 + lv * lv * 0.024;
   const L = (230 + Math.min(lv, 8) * 10) * SP;
   // 탈것을 탄 뒤로는 탈것 화력 일부(부서질 수도 있으니 절반)를 더해서 적 체력을 정한다
   // 병사는 강을 건너며 꽤 잃으니 예상 병사 수의 일부만 넣는다
@@ -420,7 +420,7 @@ function makeBoss(kind, hp, minionHp) {
   if (boss) { scene.remove(boss.model.root); disposeTree(boss.model.root); }
   const bm = kind === 'king' ? createMouseKing() : kind === 'drone' ? createDrone() : GLB.boss ? createBossGlb(GLB.boss, GLB_OPTS.boss) : createBoss();
   bm.root.scale.setScalar(kind === 'vacuum' ? 1.25 : kind === 'drone' ? 1.3 : 1.1);
-  boss = { kind, ...BOSS_INFO[kind], model: bm, x: 0, z: len + 20, hp, max: hp, dmg: 18 + phase * 5, minionHp, atkN: 0 };
+  boss = { kind, ...BOSS_INFO[kind], model: bm, x: 0, z: len + 20, hp, max: hp, dmg: 16 + phase * 4, minionHp, atkN: 0 };
   bm.root.position.set(0, 0, boss.z);
   scene.add(bm.root);
 }
@@ -1224,22 +1224,31 @@ function throwBlob(tx, delay, geo, mat, r, from) {
   scene.add(mesh, mark);
   dusts.push({ mesh, mark, from, to: V(tx, 0, heroZ), t: -delay, r });
 }
+// 폭탄 떨어질 자리: 쿵 쪽부터 채우되, 쿵에서 조금 떨어진 안전한 자리 하나는 꼭 비운다
+function blastTargets(n, r) {
+  const opts = [-2.8, -1.4, 0, 1.4, 2.8].filter((x) => Math.abs(x - heroX) >= 1.2);
+  const safe = opts[(Math.random() * opts.length) | 0];
+  const cands = [];
+  for (let x = -MOVE_W; x <= MOVE_W + 1e-6; x += r * 1.6) cands.push(x);
+  return cands.filter((x) => Math.abs(x - safe) > r + 0.7)
+    .sort((a, b) => Math.abs(a - heroX) - Math.abs(b - heroX))
+    .slice(0, n)
+    .map((x) => clamp(x + (Math.random() - 0.5) * 0.3, -MOVE_W, MOVE_W));
+}
 function attackDust(hpR) {
   // 체력이 줄수록, 구간이 오를수록 먼지를 더 많이, 더 자주 던진다
   const n = (hpR < 0.35 ? 3 : hpR < 0.7 ? 2 : 1) + (phase >= 3 ? 1 : 0);
   bossAtk = Math.max(0.8, 2.2 - phase * 0.15) + (n - 1) * 0.25;
-  for (let i = 0; i < n; i++) {
-    const tx = clamp(heroX + (i - (n - 1) / 2) * 2.2 + (Math.random() - 0.5) * 0.6, -MOVE_W, MOVE_W);
-    throwBlob(tx, i * 0.12, dustGeo, dustMat, 1.05, V(boss.x - 1.6, 3.6, boss.z - 1.2));
-  }
+  blastTargets(n, 1.05).forEach((tx, i) => throwBlob(tx, i * 0.12, dustGeo, dustMat, 1.05, V(boss.x - 1.6, 3.6, boss.z - 1.2)));
   sfx.throwDust();
 }
 function attackKing(hpR) {
-  if (boss.atkN % 3 === 2) {
+  const alive = swarm.list.reduce((a, m) => a + (m.dead ? 0 : 1), 0);
+  if (boss.atkN % 3 === 2 && alive < 40) {
     // 졸개 소환: 왕 앞에서 생쥐 떼가 쏟아져 나온다 (병사가 앞에서 막아 준다)
-    const n = Math.min(150, 40 + phase * 8), cols = 15;
+    const n = Math.min(90, 36 + phase * 5), cols = 15;
     for (let i = 0; i < n; i++) {
-      swarm.add(-3.5 + (i % cols) * 0.5 + (Math.random() - 0.5) * 0.12, boss.z - 1.8 - Math.floor(i / cols) * 0.45, boss.minionHp * 2.5, 2.6);
+      swarm.add(-3.5 + (i % cols) * 0.5 + (Math.random() - 0.5) * 0.12, boss.z - 1.8 - Math.floor(i / cols) * 0.45, boss.minionHp * 1.5, 2.6);
     }
     particles.emit(V(boss.x, 1, boss.z - 1.5), { n: 30, color: '#9a95a6', speed: 6, up: 4, size: 0.2, life: 0.7 });
     popup('졸개 소환!', '#ff7a8a', V(boss.x, 4.5, boss.z - 1), true);
@@ -1248,12 +1257,9 @@ function attackKing(hpR) {
     return;
   }
   // 치즈 폭탄: 먼지보다 크게 터진다
-  const n = (hpR < 0.5 ? 3 : 2) + (phase >= 5 ? 1 : 0);
-  bossAtk = Math.max(0.9, 2.3 - phase * 0.12) + (n - 1) * 0.2;
-  for (let i = 0; i < n; i++) {
-    const tx = clamp(heroX + (i - (n - 1) / 2) * 2.5 + (Math.random() - 0.5) * 0.8, -MOVE_W, MOVE_W);
-    throwBlob(tx, i * 0.15, cheeseGeo, cheeseMat, 1.35, V(boss.x + 1.4, 5.5, boss.z - 0.6));
-  }
+  const n = hpR < 0.5 ? 3 : 2;
+  bossAtk = Math.max(1.1, 2.3 - phase * 0.1) + (n - 1) * 0.2;
+  blastTargets(n, 1.2).forEach((tx, i) => throwBlob(tx, i * 0.15, cheeseGeo, cheeseMat, 1.2, V(boss.x + 1.4, 5.5, boss.z - 0.6)));
   sfx.throwDust();
 }
 const LANE_X = [-2.4, 0, 2.4], LANE_W = 2.5;
@@ -1368,11 +1374,19 @@ function updateBoss(dt) {
 }
 
 // 보스를 쓰러뜨리면 다음 구간을 이어 붙이고 계속 달린다
+// 예상 화력이 실제 화력의 1.3배를 넘으면 맞춰 내린다 (게이트를 다 못 먹었어도 다음 구간이 벽이 되지 않게)
+function catchUpExp() {
+  const act = weaponDps(stats.tier, stats.dmg, stats.rate), ex = weaponDps(exp.tier, exp.dmg, exp.rate);
+  if (ex > act * 1.3) exp.dmg *= (act * 1.3) / ex;
+  exp.army = Math.min(exp.army, army.count * 1.5 + 10);
+  if (!ride) exp.ride = Math.min(exp.ride, 0.15);
+}
 function nextPhase() {
   phase++;
   if (boss) { scene.remove(boss.model.root); disposeTree(boss.model.root); boss = null; }
   for (const e of ents) if (!e.dead) removeEnt(e);
   ents = [];
+  catchUpExp();
   spawnSegment(len);
   state = 'play'; stateT = 0;
   hero.mode = ride ? 'idle' : 'run';
