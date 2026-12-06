@@ -408,7 +408,9 @@ function roadTexture() {
   g.strokeStyle = 'rgba(90,70,120,.18)'; g.lineWidth = 3;
   for (let y = 0; y <= 256; y += 64) { g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke(); }
   for (let x = 0; x <= 256; x += 64) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 256); g.stroke(); }
-  g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(124, 20, 8, 90); g.fillRect(124, 148, 8, 90);
+  // 4칸 차선: 그림 가운데와 이음매(양 끝 반쪽씩)에 점선
+  g.fillStyle = 'rgba(255,255,255,.85)';
+  for (const y of [20, 148]) { g.fillRect(124, y, 8, 90); g.fillRect(0, y, 4, 90); g.fillRect(252, y, 4, 90); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
   return t;

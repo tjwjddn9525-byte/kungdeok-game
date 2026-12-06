@@ -15,6 +15,8 @@ import { initRank, rankState, renderRank, submitScore, renameMine, getName, setN
 
 const RW = 4;           // 도로 반폭
 const MOVE_W = 3.4;     // 주인공이 움직일 수 있는 폭
+// 길을 4칸으로 나눈 줄 (방향키 한 번에 한 칸)
+const ROAD_LANES = [-3.15, -1.05, 1.05, 3.15];
 const RUN_SPEED = 11; // 구간이 오를수록 빨라진다 (runSpeed())
 const SP = 1.35; // 빨라진 만큼 장애물 사이 간격도 벌린다
 // 지금은 3D 모델이 있는 쿵만 플레이 (노덕 모델이 생기면 'nodeok'을 다시 넣는다)
@@ -242,13 +244,13 @@ function genSegment(lv) {
   // 구간 시작마다 병사 게이트 하나 (처음엔 부대가 없으니 꼭 먹고 가게)
   {
     const g = { stat: 'army', v: 5 + lv * 2 };
-    specs.push({ type: 'gates', z: 11, sides: [{ ...g, x: rnd() < 0.5 ? -1.6 : 1.6, w: 2.6 }] });
+    specs.push({ type: 'gates', z: 11, sides: [{ ...g, x: rnd() < 0.5 ? ROAD_LANES[1] : ROAD_LANES[2], w: 1.9 }] });
     applyExp(g);
   }
   while (z < L - 16) {
     if (z >= rideAt) {
       rideAt = Infinity;
-      const x = rnd() < 0.5 ? -2 : 2;
+      const x = rnd() < 0.5 ? ROAD_LANES[1] : ROAD_LANES[2];
       specs.push({ type: 'ride', z: z + 4, x, def: rideDef });
       exp.ride = rideDef.share * 0.5;
       river(z + 12, x > 0 ? -3.7 : -0.3, x > 0 ? 0.3 : 3.7, 8);
@@ -274,12 +276,12 @@ function genSegment(lv) {
       const lane = pick(['left', 'mid', 'right']);
       const [x0, x1] = LANES[lane], depth = riverDepth();
       river(z, x0, x1, depth);
-      const free = lane === 'left' ? [2.2] : lane === 'right' ? [-2.2] : [-3, 3];
+      const free = lane === 'left' ? [ROAD_LANES[2], ROAD_LANES[3]] : lane === 'right' ? [ROAD_LANES[0], ROAD_LANES[1]] : [ROAD_LANES[0], ROAD_LANES[3]];
       // 같은 차선 게이트는 줄줄이 다 지나갈 수 있으니 좋은 게이트는 전부 예상 화력에 넣는다
       const ng = ri(1, 3);
       for (let i = 0; i < ng; i++) {
-        const gx = pick(free) + (lane === 'mid' ? 0 : (rnd() - 0.5) * 0.6);
-        const g = gate(z + 3 + (i / Math.max(1, ng - 1)) * Math.max(0, depth - 6), gx, lane === 'mid' ? 1.6 : 2.4, rnd() < 0.7 ? 'good' : rnd() < 0.5 ? 'shoot' : 'bad');
+        const gx = pick(free);
+        const g = gate(z + 3 + (i / Math.max(1, ng - 1)) * Math.max(0, depth - 6), gx, 1.8, rnd() < 0.7 ? 'good' : rnd() < 0.5 ? 'shoot' : 'bad');
         if (g.v > 0) applyExp(g); else if (g.shoot) applyExp({ stat: g.stat, v: 15 });
       }
       if (rnd() < Math.min(0.85, 0.25 + lv * 0.12)) specs.push({ type: 'wave', z: z + depth + 4, x: (x0 + x1) / 2, n: lv >= 4 && rnd() < 0.5 ? 2 : 1, kind: 'brute', hp: Math.round(d * 0.9 * diff) });
@@ -289,7 +291,7 @@ function genSegment(lv) {
     } else if (type === 'gates') {
       // 게이트가 길 곳곳에 흩어져 있다 (좋은 것, 나쁜 것, 쏘면 오르는 것)
       const n = ri(2, 4);
-      const xs = [-2.8, -0.95, 0.95, 2.8].sort(() => rnd() - 0.5).slice(0, n);
+      const xs = [...ROAD_LANES].sort(() => rnd() - 0.5).slice(0, n);
       // 흩어진 게이트는 줄 바꿔 가며 여러 개를 먹을 수 있다
       xs.forEach((gx, i) => {
         const g = gate(z + i * 3.2 + ri(0, 1) * 2, gx, 1.7, rnd() < 0.55 ? 'good' : rnd() < 0.45 ? 'shoot' : 'bad');
@@ -491,17 +493,34 @@ canvas.addEventListener('pointermove', (e) => {
   const w = Math.min(window.innerWidth, window.innerHeight * 0.7);
   targetX = clamp(drag.tx + (e.clientX - drag.x) / w * MOVE_W * 2.6, -MOVE_W, MOVE_W);
 });
-const endDrag = () => { drag = null; };
+// 손을 떼면 가까운 줄로 붙는다 (끌기는 그대로 쓸 수 있게)
+const nearestLane = (x) => ROAD_LANES.reduce((a, b) => (Math.abs(b - x) < Math.abs(a - x) ? b : a));
+const endDrag = (e) => {
+  if (drag && e && Math.abs(e.clientX - drag.x) > 8) targetX = nearestLane(targetX);
+  drag = null;
+};
+// 방향키: 옆 줄로 한 칸
+function stepLane(dir) {
+  if (paused || !(state === 'play' || state === 'boss' || state === 'intro')) return;
+  const next = dir < 0 ? [...ROAD_LANES].reverse().find((x) => x < targetX - 0.3) : ROAD_LANES.find((x) => x > targetX + 0.3);
+  if (next === undefined) return;
+  targetX = next;
+  buzz(8);
+}
+for (const [id, dir] of [['padL', -1], ['padR', 1]]) {
+  const el = $(id);
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); el.classList.add('on'); stepLane(dir); });
+  const off = () => el.classList.remove('on');
+  el.addEventListener('pointerup', off); el.addEventListener('pointercancel', off); el.addEventListener('pointerleave', off);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
 canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') { setPaused(!paused); return; }
-  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.l = true;
-  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.r = true;
-});
-window.addEventListener('keyup', (e) => {
-  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.l = false;
-  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.r = false;
+  if (e.repeat) return;
+  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') stepLane(-1);
+  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') stepLane(1);
 });
 
 // ---------- 화면 글자 ----------
@@ -1270,14 +1289,13 @@ function throwBlob(tx, delay, geo, mat, r, from) {
 }
 // 폭탄 떨어질 자리: 쿵 쪽부터 채우되, 쿵에서 조금 떨어진 안전한 자리 하나는 꼭 비운다
 function blastTargets(n, r) {
-  const opts = [-2.8, -1.4, 0, 1.4, 2.8].filter((x) => Math.abs(x - heroX) >= 1.2);
+  // 4줄 가운데 쿵이 있는 줄부터 노리고, 쿵 줄이 아닌 한 줄은 늘 비워 둔다
+  const opts = ROAD_LANES.filter((x) => Math.abs(x - heroX) >= 1);
   const safe = opts[(Math.random() * opts.length) | 0];
-  const cands = [];
-  for (let x = -MOVE_W; x <= MOVE_W + 1e-6; x += r * 1.6) cands.push(x);
-  return cands.filter((x) => Math.abs(x - safe) > r + 0.7)
+  return ROAD_LANES.filter((x) => x !== safe)
     .sort((a, b) => Math.abs(a - heroX) - Math.abs(b - heroX))
     .slice(0, n)
-    .map((x) => clamp(x + (Math.random() - 0.5) * 0.3, -MOVE_W, MOVE_W));
+    .map((x) => clamp(x + (Math.random() - 0.5) * 0.2, -MOVE_W, MOVE_W));
 }
 function attackDust(hpR) {
   // 체력이 줄수록, 구간이 오를수록 먼지를 더 많이, 더 자주 던진다
@@ -1306,14 +1324,15 @@ function attackKing(hpR) {
   blastTargets(n, 1.2).forEach((tx, i) => throwBlob(tx, i * 0.15, cheeseGeo, cheeseMat, 1.2, V(boss.x + 1.4, 5.5, boss.z - 0.6)));
   sfx.throwDust();
 }
-const LANE_X = [-2.4, 0, 2.4], LANE_W = 2.5;
+const LANE_X = ROAD_LANES, LANE_W = 2.1;
 function attackDrone(hpR) {
   // 쿵이 있는 줄은 꼭 노린다. 체력이 반 아래면 줄 두 개 (한 줄은 늘 안전)
   const near = LANE_X.reduce((a, b) => (Math.abs(b - heroX) < Math.abs(a - heroX) ? b : a));
   const picks = [near];
   if (hpR < 0.5 || phase >= 7) {
     const others = LANE_X.filter((x) => x !== near);
-    picks.push(others[(Math.random() * others.length) | 0]);
+    picks.push(others.splice((Math.random() * others.length) | 0, 1)[0]);
+    if (phase >= 10 && hpR < 0.5) picks.push(others[(Math.random() * others.length) | 0]); // 늘 한 줄은 안전
   }
   const warn = Math.max(0.7, 1.15 - phase * 0.03);
   const z0 = heroZ - 4, z1 = boss.z - 0.5;
@@ -1521,7 +1540,7 @@ function updateHud() {
 }
 
 // ---------- 메뉴 / 결과 ----------
-function showHud(on) { $('hud').hidden = !on; $('weaponChip').hidden = !on; }
+function showHud(on) { $('hud').hidden = !on; $('weaponChip').hidden = !on; $('pad').hidden = !on; }
 function renderMenu() {
   $('menuStage').textContent = `최고 ${save.bestScore.toLocaleString()}점`;
   $('menuCoins').textContent = save.coins;

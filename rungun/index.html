@@ -107,6 +107,11 @@
   .res-unlock { font-family: var(--display); font-size: 18px; color: #8fd0ff; background: rgba(143, 208, 255, .12); border-radius: 12px; padding: 8px 10px; }
   .wstats { font-size: 12px; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
 
+  .pad { position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 122px); display: flex; justify-content: space-between; padding: 0 max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px)); pointer-events: none; }
+  .pad[hidden] { display: none; }
+  .pbtn { pointer-events: auto; width: 72px; height: 72px; border-radius: 50%; border: 3px solid rgba(255, 246, 230, .55); background: rgba(42, 29, 61, .55); display: grid; place-items: center; box-shadow: 0 4px 0 rgba(42, 29, 61, .35); touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; cursor: pointer; transition: transform .06s; }
+  .pbtn svg { width: 34px; height: 34px; }
+  .pbtn.on { transform: scale(.9); background: rgba(255, 207, 51, .75); }
   .bossbar { position: absolute; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 138px); width: min(84vw, 380px); pointer-events: none; text-align: center; }
   .bossbar b { font-family: var(--display); font-weight: 400; font-size: 20px; color: #fff; text-shadow: 0 2px 0 var(--plum), 0 0 12px rgba(123, 63, 209, .8); }
   .bossbar .bar { margin-top: 4px; height: 16px; background: rgba(42, 29, 61, .8); border-radius: 999px; border: 2px solid #fff; overflow: hidden; }
@@ -253,6 +258,11 @@
     <div class="wride warmy" id="wArmy" hidden></div>
   </div>
 
+  <div class="pad" id="pad" hidden>
+    <button class="pbtn" id="padL" type="button" aria-label="왼쪽 줄로"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" stroke="#fff6e6" stroke-width="3.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button class="pbtn" id="padR" type="button" aria-label="오른쪽 줄로"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" stroke="#fff6e6" stroke-width="3.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  </div>
+
   <div class="bossbar" id="bossbar" hidden>
     <b id="bossName">청소기 대마왕</b>
     <div class="bar"><i id="bossFill"></i></div>
@@ -262,7 +272,7 @@
   <div class="toast" id="toast"><div class="t1" id="toast1"></div><div class="t2" id="toast2"></div></div>
   <div class="hint" id="hint" hidden>
     <svg viewBox="0 0 64 30" aria-hidden="true"><path d="M8 15h48M8 15l7-6M8 15l7 6M56 15l-7-6M56 15l-7 6" stroke="#fff6e6" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    좌우로 끌어서 이동, 공격은 자동!
+    방향키로 한 칸씩 (끌어도 돼요), 공격은 자동!
   </div>
 
   <div class="screen" id="menu">
