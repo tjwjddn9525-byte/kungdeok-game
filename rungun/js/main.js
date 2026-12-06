@@ -9,7 +9,7 @@ import { InstPool, Particles, createMuzzleFlash, Rings } from './fx.js';
 import { initAudio, sfx, audio, music } from './audio.js';
 import { VEHICLES, vehicleFor, createVehiclePickup } from './vehicles.js';
 import { Swarm } from './swarm.js';
-import { Army, ARMY_MAX, ALLY_DPS } from './army.js';
+import { Army, ARMY_MAX, ALLY_DPS, ALLY_WEAPONS, allyRank, allyPower } from './army.js';
 import { track, trackMax, tickMissions, onMissionDone, saveMissions, dailyList, achList, claimable, claimDaily, claimAch } from './missions.js';
 import { initRank, rankState, renderRank, submitScore, renameMine, getName, setName, myRank } from './rank.js';
 
@@ -77,7 +77,7 @@ resize();
 
 // ---------- 저장 ----------
 const SAVE_KEY = 'kungdeok_rungun_v1';
-const save = { coins: 0, cat: 'kung', up: { dmg: 0, rate: 0, hp: 0 }, bestScore: 0 };
+const save = { coins: 0, cat: 'kung', up: { dmg: 0, rate: 0, hp: 0, army: 0 }, bestScore: 0 };
 try {
   const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
   if (s && s.up) Object.assign(save, s, { up: Object.assign(save.up, s.up) });
@@ -87,6 +87,11 @@ const UPS = [
   { key: 'dmg', name: '공격력', desc: (l) => `+${l * 15}%` },
   { key: 'rate', name: '연사', desc: (l) => `+${l * 12}%` },
   { key: 'hp', name: '체력', desc: (l) => `+${l * 15}%` },
+  // 병사 등급: 올릴 때마다 병사 무기가 바뀐다 (마지막 무기 다음부터는 화력 +10%씩)
+  {
+    key: 'army', name: '병사 등급', cost: (l) => Math.round(upCost(l) * 1.4),
+    desc: (l) => { const w = ALLY_WEAPONS[allyRank(l)].name, extra = l - (ALLY_WEAPONS.length - 1); return extra > 0 ? `${w} +${extra * 10}%` : w; },
+  },
 ];
 // 강화 비용: 50 → 75 → 113 → 169 → 253 → 380 … (단계마다 1.5배)
 const upCost = (l) => Math.round(50 * Math.pow(1.5, l));
@@ -101,8 +106,13 @@ for (const k of ['water', 'laser', 'yarn', 'leaf', 'rocket', 'shell', 'missile']
 const swarm = new Swarm(scene);
 // 아군 고양이 부대와 그 총알, 머리 위 숫자
 const army = new Army(scene);
-SHOT_COLOR.ally = '#7fd4ff';
+// 병사 무기별 총알
+Object.assign(SHOT_COLOR, { ally: '#7fd4ff', allyYarn: '#ff9f43', allyLaser: '#ff5ad1', allyPellet: '#8dff7a', allyRocket: '#ffc928' });
 shotPools.ally = new InstPool(scene, new THREE.SphereGeometry(0.12, 6, 4), new THREE.MeshBasicMaterial({ color: SHOT_COLOR.ally }), 400);
+shotPools.allyYarn = new InstPool(scene, new THREE.IcosahedronGeometry(0.11, 0), new THREE.MeshBasicMaterial({ color: SHOT_COLOR.allyYarn }), 400);
+shotPools.allyLaser = new InstPool(scene, new THREE.BoxGeometry(0.07, 0.07, 0.9), new THREE.MeshBasicMaterial({ color: SHOT_COLOR.allyLaser }), 300);
+shotPools.allyPellet = new InstPool(scene, new THREE.SphereGeometry(0.09, 5, 4), new THREE.MeshBasicMaterial({ color: SHOT_COLOR.allyPellet }), 400);
+shotPools.allyRocket = new InstPool(scene, shotGeometry('missile'), new THREE.MeshBasicMaterial({ color: SHOT_COLOR.allyRocket }), 120);
 const armyLabel = new Label({ w: 256, h: 128, size: 92, color: '#bfe6ff', stroke: '#123a8a' });
 const armyTag = armyLabel.sprite(1.3, 0.65);
 armyTag.renderOrder = 8; armyTag.visible = false; scene.add(armyTag);
@@ -852,7 +862,7 @@ function updateShots(dt) {
           if (dx * dx + dz * dz < r * r) { hit = e; break; }
         } else if (e.type === 'crate' || e.type === 'wall' || e.type === 'barrel') {
           if (Math.abs(b.p.x - e.x) < e.hw + HIT_R * 0.7 && b.p.z > e.z - e.hd - 0.3 && z0 < e.z + e.hd) { hit = e; break; }
-        } else if (e.type === 'gates' && !e.done && b.kind !== 'ally') { // 병사 총알은 게이트 숫자를 올리지 못한다
+        } else if (e.type === 'gates' && !e.done && !b.ally) { // 병사 총알은 게이트 숫자를 올리지 못한다
           if (z0 <= e.z && b.p.z >= e.z) {
             const side = e.sides.find((sd) => Math.abs(b.p.x - sd.x) < sd.w / 2);
             if (side && side.shoot) { e.hitSide = side; hit = e; break; }
@@ -868,7 +878,14 @@ function updateShots(dt) {
         const m = swarm.hitAt(b.p.x, b.p.z, HIT_R * 0.7);
         if (m) {
           if (b.splash) { explode(b.p.clone(), b.splash, b.dmg * 0.6, false, b.soft); spent = true; }
-          else {
+          else if (b.pierceAll) {
+            // 레이저: 데미지가 줄지 않고 한 줄로 여러 마리를 꿰뚫는다 (같은 생쥐를 두 번 맞히지 않게)
+            if (b.last !== m) {
+              b.last = m; m.flash = 1; m.hp -= b.dmg;
+              if (m.hp <= 0) killSwarm(m, true);
+              if (++b.pierce > 8) spent = true;
+            }
+          } else {
             m.flash = 1;
             const take = Math.min(m.hp, b.dmg);
             m.hp -= b.dmg; b.dmg -= take;
@@ -1105,9 +1122,11 @@ function armyFire(dt) {
   const n = army.count;
   if (!n) { armyAcc = 0; return; }
   // 총알 수는 초당 120발까지만, 대신 한 발이 세진다 (폰에서도 가볍게)
-  const sps = Math.min(n * 2.5, 160);
+  const w = ALLY_WEAPONS[army.rank];
+  // 초당 발사 수에 상한을 두고, 대신 한 발이 세진다 (폰에서도 가볍게)
+  const sps = Math.min(n * w.rate, w.cap / w.pellets);
   const heroDps = weaponDps(stats.tier, stats.dmg * catDmgMul(), stats.rate * catRateMul());
-  const dmg = heroDps * ALLY_DPS * n / sps;
+  const dmg = heroDps * ALLY_DPS * allyPower(save.up.army) * n / (sps * w.pellets) / (w.splash ? 1.6 : 1);
   armyAcc += dt * sps;
   let k = 0;
   const bossOn = state === 'boss' && boss && boss.hp > 0;
@@ -1122,7 +1141,13 @@ function armyFire(dt) {
       const t = laneT[clamp(Math.round((s.x + 4) / LANE_STEP), 0, LANE_N - 1)];
       if (t.z < Infinity) a = clamp(Math.atan2(t.x - s.x, Math.max(1.5, t.z - s.z)), -0.6, 0.6) + (Math.random() - 0.5) * 0.05;
     }
-    shotPools.ally.add({ p: V(s.x + 0.08, 0.42, s.z + 0.3), v: V(Math.sin(a) * 26, 0, Math.cos(a) * 26), dmg, life: stats.range / 26, kind: 'ally', ry: a, rx: 0, s: 1 });
+    for (let k2 = 0; k2 < w.pellets; k2++) {
+      const aa = a + (w.pellets > 1 ? (k2 / (w.pellets - 1) - 0.5) * w.spread : 0);
+      shotPools[w.shot].add({
+        p: V(s.x + 0.08, w.gun === 'bazooka' ? 0.6 : 0.42, s.z + 0.3), v: V(Math.sin(aa) * w.speed, 0, Math.cos(aa) * w.speed), dmg, life: stats.range / w.speed,
+        kind: w.shot, ally: true, splash: w.splash, soft: true, pierceAll: !!w.pierce, pierce: 0, ry: aa, rx: 0, s: 1,
+      });
+    }
   }
   if (armyAcc > 2) armyAcc = 0;
 }
@@ -1467,7 +1492,9 @@ function updateHud() {
     $('hudStage').textContent = `구간 ${phase}`;
     $('wName').textContent = WEAPONS[stats.tier].name;
     $('wPips').innerHTML = WEAPONS.map((_, i) => `<i class="${i <= stats.tier ? 'on' : ''}"></i>`).join('');
-    $('wStats').textContent = `공격 ×${stats.dmg.toFixed(2)} · 연사 ×${stats.rate.toFixed(2)} · 사거리 ${stats.range}` + (army.count ? ` · 부대 화력 +${Math.round(army.count * ALLY_DPS * 100)}%` : '');
+    $('wStats').textContent = `공격 ×${stats.dmg.toFixed(2)} · 연사 ×${stats.rate.toFixed(2)} · 사거리 ${stats.range}`;
+    $('wArmy').hidden = !army.count;
+    if (army.count) $('wArmy').textContent = `병사 ${army.count} · ${ALLY_WEAPONS[army.rank].name} · 부대 화력 +${Math.round(army.count * ALLY_DPS * allyPower(save.up.army) * 100)}%`;
     $('wRide').hidden = !ride;
     if (ride) $('wRide').textContent = `탈것 · ${ride.def.name} · ${ride.def.weapon}`;
   }
@@ -1488,12 +1515,23 @@ function renderMenu() {
     b.setAttribute('aria-pressed', save.cat === k ? 'true' : 'false');
   }
 }
+// 병사 등급을 모양과 무기에 적용 (announce: 강화 화면에서 올렸을 때 알림)
+function applyAllyRank(announce) {
+  const r = allyRank(save.up.army || 0);
+  const changed = r !== army.rank;
+  army.setRank(r);
+  if (announce && changed) {
+    toast('병사 무기 업그레이드!', ALLY_WEAPONS[r].name);
+    if (army.count) particles.emit(V(heroX, 1, heroZ - 0.5), { n: 30, color: ALLY_WEAPONS[r].helm, speed: 4, up: 5, size: 0.12, life: 0.8, grav: 6 });
+  }
+}
+applyAllyRank(false);
 // 강화 버튼 (일시정지 화면에서 쓴다)
 function renderUps() {
   $('pauseCoins').textContent = save.coins;
   const box = $('ups'); box.innerHTML = '';
   for (const u of UPS) {
-    const l = save.up[u.key], cost = upCost(l);
+    const l = save.up[u.key] || 0, cost = (u.cost || upCost)(l);
     const b = document.createElement('button');
     b.type = 'button'; b.id = `up-${u.key}`;
     b.className = 'up' + (save.coins < cost ? ' poor' : '');
@@ -1504,6 +1542,7 @@ function renderUps() {
       if (save.coins < cost) { sfx.bad(); return; }
       save.coins -= cost; save.up[u.key]++; persist(); sfx.upgrade();
       if (u.key === 'hp') { const old = hpMax; hpMax = calcHpMax(); hp += hpMax - old; }
+      if (u.key === 'army') applyAllyRank(true);
       hudCache = ''; renderUps();
       $('up-' + u.key)?.focus({ preventScroll: true });
     });

@@ -71,6 +71,7 @@
   .armorbar { height: 8px; margin-top: 3px; background: rgba(42, 29, 61, .8); border-radius: 999px; border: 2px solid var(--cream); overflow: hidden; position: relative; }
   .armorbar > i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(180deg, #bfe6ff, #4aa8ff); border-radius: 999px; transition: width .15s; }
   .wride { font-size: 13px; color: #8fd0ff; margin-top: 3px; }
+  .wride.warmy { color: #ffd38a; }
   .rideinfo { display: flex; align-items: center; gap: 10px; background: var(--plum-2); border-radius: 14px; padding: 8px 12px; }
   .rideinfo .ri-k { font-family: var(--display); font-size: 15px; color: var(--plum); background: #8fd0ff; border-radius: 999px; padding: 2px 10px; flex: none; }
   .rideinfo .ri-v { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
@@ -153,7 +154,7 @@
   .picks.solo { grid-template-columns: 1fr; }
   .picks.solo .pick.on::after { content: none; }
   .picks.solo .pick { transform: none; }
-  .ups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .ups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .up { border: 0; border-radius: 14px; background: var(--plum-2); padding: 8px 4px 7px; display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer; box-shadow: 0 4px 0 #1d142c; }
   .up:active { transform: translateY(3px); box-shadow: 0 1px 0 #1d142c; }
   .up .un { font-size: 15px; }
@@ -249,6 +250,7 @@
     <div class="wtop"><span class="wname" id="wName">물총</span><span class="pips" id="wPips"></span></div>
     <div class="wstats" id="wStats"></div>
     <div class="wride" id="wRide" hidden></div>
+    <div class="wride warmy" id="wArmy" hidden></div>
   </div>
 
   <div class="bossbar" id="bossbar" hidden>
@@ -281,7 +283,7 @@
         <div class="rk-list" id="menuRankList"></div>
         <div class="rk-note" id="menuRankNote" hidden></div>
       </div>
-      <div class="rideinfo"><span class="ri-k">강화</span><span class="ri-v"><b>달리다가 일시정지를 누르면 강화</b><small>코인으로 공격력 · 연사 · 체력을 올려요</small></span></div>
+      <div class="rideinfo"><span class="ri-k">강화</span><span class="ri-v"><b>달리다가 일시정지를 누르면 강화</b><small>코인으로 공격력 · 연사 · 체력 · 병사 등급을 올려요</small></span></div>
       <div class="menu-row">
         <button class="btn alt" id="missionBtn" type="button">미션 · 업적<span class="badge" id="missionBadge" hidden>0</span></button>
         <button class="btn alt" id="installBtn" type="button" hidden>앱으로 설치</button>
